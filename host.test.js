@@ -4,13 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { makeOpenHandler } from './index.js';
+import { makeOpenHandler, makeSettingsHandler } from './index.js';
+
+const ownerConnection = { admit: () => ({ peer: { principal: { kind: 'owner' } } }) };
 
 const sessionId = 'session-f4e31d59-1ec5-46ff-9922-e55dad5bbd5e';
 
-async function post(handler, body) {
-  const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+async function post(handler, body, method = 'POST') {
+  const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body ?? null))]), {
+    method, headers: { 'content-type': 'application/json' },
   });
   const res = { setHeader() {}, end(body) { this.body = JSON.parse(body); } };
   await handler(req, res);
@@ -27,10 +29,13 @@ test('launches inside the originating workspace and refuses sibling paths', asyn
     await Promise.all([writeFile(file, ''), writeFile(sibling, '')]);
     const launches = [];
     const handler = makeOpenHandler({
-      connection: { requestRejection: () => undefined },
+      connection: ownerConnection,
       sessions: { get: () => undefined },
       get: key => key === 'sessionPersistence' ? { stat: id => id === sessionId ? { header: { cwd: workspace } } : undefined } : undefined,
-    }, (...args) => { launches.push(args); });
+    }, {
+      discover: async () => [{ id: 'trae-cn', available: true }],
+      launch: (editor, ...args) => { assert.equal(editor.id, 'trae-cn'); launches.push(args); },
+    });
     assert.deepEqual(await post(handler, { sessionId, path: file, line: 769, workspace: root }), [200, { ok: true }]);
     const expected = [await realpath(workspace), await realpath(file), 769];
     assert.deepEqual(await post(handler, { sessionId, path: 'Test.cs', line: 769 }), [200, { ok: true }]);
@@ -43,6 +48,24 @@ test('launches inside the originating workspace and refuses sibling paths', asyn
 });
 
 test('rejects unauthenticated requests before reading session metadata', async () => {
-  const handler = makeOpenHandler({ connection: { requestRejection: () => 401 } });
+  const handler = makeOpenHandler({ connection: { admit: () => ({ rejection: 401 }) } });
   assert.deepEqual(await post(handler, {}), [401, { code: 'unauthorized' }]);
+});
+
+test('settings route requires the owner and persists validated rules', async () => {
+  let settings = { rules: [], customEditors: [] };
+  const read = () => settings;
+  const save = async value => { settings = value; };
+  const discover = async () => [{ id: 'vscode', label: 'Visual Studio Code', available: true, exe: 'private' }];
+  const handler = makeSettingsHandler({ connection: ownerConnection }, read, save, discover);
+  const rule = { extensions: '.js', editor: 'vscode' };
+  const [status, data] = await post(handler, { rules: [rule], customEditors: [] }, 'PUT');
+  assert.equal(status, 200);
+  assert.deepEqual(data.rules, [rule]);
+  assert.equal('exe' in data.editors[0], false);
+  assert.deepEqual((await post(handler, null, 'GET'))[1], data);
+  const restricted = { admit: () => ({ peer: { principal: { kind: 'viewer' } } }) };
+  const denied = makeSettingsHandler({ connection: restricted }, read, save, discover);
+  assert.deepEqual(await post(denied, { rules: [], customEditors: [] }, 'PUT'), [403, { code: 'unauthorized' }]);
+  assert.deepEqual(settings.rules, [rule]);
 });
