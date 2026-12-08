@@ -33,6 +33,7 @@ test('launches inside the originating workspace and refuses sibling paths', asyn
       sessions: { get: () => undefined },
       get: key => key === 'sessionPersistence' ? { stat: id => id === sessionId ? { header: { cwd: workspace } } : undefined } : undefined,
     }, {
+      readSettings: () => ({ rules: [{ extensions: '.cs', editor: 'trae-cn' }], customEditors: [] }),
       discover: async () => [{ id: 'trae-cn', available: true }],
       launch: (editor, ...args) => { assert.equal(editor.id, 'trae-cn'); launches.push(args); },
     });
@@ -62,7 +63,7 @@ test('settings route requires the owner and persists validated rules', async () 
   const [status, data] = await post(handler, { rules: [rule], customEditors: [] }, 'PUT');
   assert.equal(status, 200);
   assert.deepEqual(data.rules, [rule]);
-  assert.equal('exe' in data.editors[0], false);
+  assert.equal(data.editors[0].exe, 'private');
   assert.deepEqual((await post(handler, null, 'GET'))[1], data);
   const restricted = { admit: () => ({ peer: { principal: { kind: 'viewer' } } }) };
   const denied = makeSettingsHandler({ connection: restricted }, read, save, discover);

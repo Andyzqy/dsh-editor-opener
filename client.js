@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
         pending: 'Changes waiting to save…', saving: 'Saving…', saved: 'Complete changes saved.',
         invalid: 'Incomplete or invalid rows stay as drafts until you reload or close this page. Check the rule patterns, editor choices, and .exe paths.',
         saveFailed: 'Could not save editor settings. Check the paths and rules, then try again.',
+        changePath: 'Change path', resetPath: 'Use automatic detection',
         browse: 'Browse…', picking: 'Choosing an executable…', pickFailed: 'Could not open the executable picker. Try again or enter the path.',
       },
       zh: {
@@ -45,6 +46,7 @@ window.__ModuleLoader__.load({
         pending: '更改等待保存…', saving: '正在保存…', saved: '已保存完整的更改。',
         invalid: '不完整或无效的条目将保留为草稿，重新加载或关闭页面后会丢失。请检查匹配规则、编辑器和 .exe 路径。',
         saveFailed: '无法保存编辑器设置。请检查路径和规则后重试。',
+        changePath: '更改路径', resetPath: '恢复自动检测',
         browse: '浏览…', picking: '正在选择可执行文件…', pickFailed: '无法打开可执行文件选择器。请重试或手动输入路径。',
       },
     };
@@ -67,6 +69,9 @@ window.__ModuleLoader__.load({
       .editor-opener-settings button:hover:not(:disabled) { background: var(--dsw-alias-hover-overlay); }
       .editor-opener-settings button:disabled { opacity: .55; cursor: default; }
       .editor-opener-settings .eo-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+      .editor-opener-settings .eo-editor-status { display: grid; min-width: 0; }
+      .editor-opener-settings .eo-editor-status code { overflow-wrap: anywhere; }
+      .editor-opener-settings .eo-editor-status summary { cursor: pointer; margin-block-end: 4px; }
       .editor-opener-settings .eo-path { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
     `;
 
@@ -147,10 +152,11 @@ window.__ModuleLoader__.load({
       return result.path;
     }
 
-    function configBody({ rules, customEditors }) {
+    function configBody({ rules, customEditors, overrides = {} }) {
       return JSON.stringify({
         rules: rules.map(({ extensions, editor }) => ({ extensions, editor })),
         customEditors: customEditors.map(({ id, label, exe, args }) => ({ id, label, exe, args })),
+        overrides: Object.fromEntries(Object.entries(overrides).sort(([a], [b]) => a.localeCompare(b))),
       });
     }
 
@@ -189,7 +195,17 @@ window.__ModuleLoader__.load({
         }
         return [saved];
       });
-      return { rules, customEditors, invalid };
+      const overrides = {};
+      for (const [id, value] of Object.entries(draft.overrides)) {
+        const exe = value.trim();
+        if (!exe) continue;
+        if (executablePath(exe)) overrides[id] = exe;
+        else {
+          invalid = true;
+          if (accepted.overrides[id]) overrides[id] = accepted.overrides[id];
+        }
+      }
+      return { rules, customEditors, overrides, invalid };
     }
 
     // This store belongs to the Client plugin instance, so the panel can unmount while a write is pending.
@@ -215,8 +231,8 @@ window.__ModuleLoader__.load({
         if (loading || state.draft) return;
         publish({ status: 'loading' });
         loading = load(true).then(snapshot => {
-          const accepted = { ...snapshot, rules: snapshot.rules.map(rule => ({ ...rule, key: ++rowCounter })) };
-          publish({ draft: { rules: accepted.rules, customEditors: accepted.customEditors }, accepted, status: null });
+          const accepted = { ...snapshot, overrides: snapshot.overrides ?? {}, rules: snapshot.rules.map(rule => ({ ...rule, key: ++rowCounter })) };
+          publish({ draft: { rules: accepted.rules, customEditors: accepted.customEditors, overrides: accepted.overrides }, accepted, status: null });
         }, () => publish({ status: 'loadFailed' })).finally(() => { loading = undefined; });
       }
 
@@ -248,7 +264,7 @@ window.__ModuleLoader__.load({
           saved = true;
           // Update the saved baseline and detection only. The draft may have changed during the request.
           state = { ...state, accepted: {
-            ...snapshot, rules: snapshot.rules.map((rule, i) => ({ ...rule, key: next.config.rules[i].key })),
+            ...snapshot, overrides: snapshot.overrides ?? {}, rules: snapshot.rules.map((rule, i) => ({ ...rule, key: next.config.rules[i].key })),
           } };
         }, error => {
           uncertain = true;
@@ -275,14 +291,18 @@ window.__ModuleLoader__.load({
         edit('customEditors', editors => editors.map(editor => editor.id === id ? { ...editor, ...change(editor) } : editor));
       }
 
-      async function browse(id) {
+      function updateOverride(id, exe) {
+        edit('overrides', overrides => ({ ...overrides, [id]: exe }));
+      }
+
+      async function browse(id, applyPath = exe => updateEditor(id, () => ({ exe }))) {
         if (state.picker?.status === 'picking') return;
         publish({ picker: { id, status: 'picking' } });
         try {
           const path = await pickExecutable();
           const current = state.picker?.id === id;
           publish({ picker: null });
-          if (current && path !== null) updateEditor(id, () => ({ exe: path }));
+          if (current && path !== null) applyPath(path);
         } catch {
           publish({ picker: state.picker?.id === id ? { id, status: 'pickFailed' } : null });
         }
@@ -297,7 +317,7 @@ window.__ModuleLoader__.load({
       return {
         getSnapshot: () => state,
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-        start, edit, updateEditor, browse, dismissPicker, flush,
+        start, edit, updateEditor, updateOverride, browse, dismissPicker, flush,
         pending: () => inFlight || !!candidate()?.dirty,
         retry() { if (!state.draft) start(); else { failed = undefined; flush(); } },
         addRule() { edit('rules', rules => [...rules, { key: ++rowCounter, extensions: '', editor: '' }]); },
@@ -405,8 +425,21 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'editor-opener-settings' }, style,
         notice,
         h('form', { onSubmit: event => event.preventDefault(), 'aria-label': t('title') },
-          h('div', null, h('h2', null, t('detected')), h('ul', null, availability.map(({ id, label, status }) => h('li', { key: id },
-            h('span', null, label), h('span', { className: 'eo-help' }, t(status)))))),
+          h('div', null, h('h2', null, t('detected')), h('ul', null, availability.map(({ id, label, status, exe }) => {
+            const builtin = builtins.some(editor => editor.id === id);
+            const override = draft.overrides[id] ?? '';
+            const detection = builtin && override.trim() !== (accepted.overrides[id] ?? '') ? 'pendingDetection' : status;
+            const setPath = value => { store.dismissPicker(id); store.updateOverride(id, value); };
+            return h('li', { key: id, className: 'eo-editor-status' },
+              h('div', null, label, ' · ', h('span', { className: 'eo-help' }, t(detection))),
+              builtin && exe && h('code', { className: 'eo-help' }, exe),
+              builtin && h('details', null, h('summary', null, t('changePath')),
+                h('div', { className: 'eo-path' },
+                  input('exe', override, setPath, { spellCheck: false, placeholder: exe, 'aria-label': `${label} — ${t('exe')}` }),
+                  button('browse', () => store.browse(id, value => store.updateOverride(id, value)), picker?.status === 'picking', { 'aria-label': `${t('browse')} — ${label}` })),
+                button('resetPath', () => setPath(''), !override),
+                picker?.id === id && h('p', { role: picker.status === 'pickFailed' ? 'alert' : 'status' }, t(picker.status))));
+          }))),
           h('section', { 'aria-labelledby': `${helpId}-rules-title` },
             h('h2', { id: `${helpId}-rules-title` }, t('rules')),
             h('p', { id: `${helpId}-rules`, className: 'eo-help' }, t('matchHelp')),
@@ -421,7 +454,7 @@ window.__ModuleLoader__.load({
             button('addEditor', () => {
               const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
               const id = `custom-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
-              edit('customEditors', list => [...list, { id, label: '', exe: '', args: ['{file}'] }]);
+              edit('customEditors', list => [...list, { id, label: '', exe: '', args: [] }]);
             }))));
     }
 

@@ -10,6 +10,7 @@ const versionOrder = new Intl.Collator('en', { numeric: true });
 const builtins = [
   { id: 'trae-cn', label: 'Trae CN', names: ['Trae CN.exe'], folders: ['Trae CN'], fallback: 'D:\\Trae CN\\Trae CN.exe' },
   { id: 'vscode', label: 'Visual Studio Code', names: ['Code.exe'], folders: ['Microsoft VS Code'] },
+  { id: 'visual-studio', label: 'Visual Studio', names: ['devenv.exe'], folders: [] },
   { id: 'cursor', label: 'Cursor', names: ['Cursor.exe'], folders: ['Cursor'] },
   { id: 'rider', label: 'JetBrains Rider', names: ['rider64.exe', 'rider.exe'], folders: [] },
   { id: 'sublime-text', label: 'Sublime Text', names: ['subl.exe', 'sublime_text.exe'], folders: ['Sublime Text', 'Sublime Text 3'] },
@@ -18,7 +19,7 @@ const builtins = [
 const reservedIds = new Set(['preview', ...builtins.map(({ id }) => id)]);
 
 export const defaults = Object.freeze({
-  rules: Object.freeze([Object.freeze({ extensions: '.cs', editor: 'trae-cn' })]),
+  rules: Object.freeze([]),
   customEditors: Object.freeze([]),
 });
 
@@ -44,7 +45,15 @@ function extensionTokens(extensions) {
 
 export function normalizeSettings(input = defaults) {
   if (!record(input)) throw new TypeError('Expected editor settings object');
-  const { rules = defaults.rules, customEditors = defaults.customEditors } = input;
+  const { rules = defaults.rules, customEditors = defaults.customEditors, overrides = {} } = input;
+  if (!record(overrides)) throw new TypeError('Expected editor path overrides');
+  const normalizedOverrides = {};
+  for (const [id, exe] of Object.entries(overrides)) {
+    if (!builtins.some(editor => editor.id === id) || !text(exe) || !executablePath(exe.trim())) {
+      throw new TypeError(`Invalid executable override for ${id}. Use an absolute .exe path.`);
+    }
+    normalizedOverrides[id] = exe.trim();
+  }
   if (!Array.isArray(rules) || !Array.isArray(customEditors)) throw new TypeError('Expected rules and customEditors arrays');
 
   const ids = new Set(reservedIds);
@@ -55,7 +64,7 @@ export function normalizeSettings(input = defaults) {
     const id = editor.id.trim();
     if (ids.has(id)) throw new TypeError(`Duplicate or reserved editor ID: ${id}`);
     ids.add(id);
-    const { args = ['{file}'] } = editor;
+    const { args = [] } = editor;
     if (!Array.isArray(args) || Array.from(args).some(arg => typeof arg !== 'string' || arg.includes('\0'))) {
       throw new TypeError(`Invalid argument array for custom editor ${id}`);
     }
@@ -69,7 +78,7 @@ export function normalizeSettings(input = defaults) {
     if (!ids.has(editor)) throw new TypeError(`Unknown editor ID in rule at index ${i}: ${editor}`);
     return { extensions: rule.extensions.trim(), editor };
   });
-  return { rules: normalizedRules, customEditors: normalizedEditors };
+  return { rules: normalizedRules, customEditors: normalizedEditors, overrides: normalizedOverrides };
 }
 
 export function pickEditor(rules, file) {
@@ -147,8 +156,26 @@ async function appPaths(names, env, run) {
   return results.filter(Boolean);
 }
 
+async function visualStudioPaths(programDirs, fileExists, run) {
+  for (const root of new Set(programDirs)) {
+    const vswhere = path.join(root, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+    if (!await fileExists(vswhere)) continue;
+    try {
+      const { stdout } = await run(vswhere, ['-prerelease', '-products', '*', '-find', 'Common7\\IDE\\devenv.exe'], {
+        shell: false, windowsHide: true, timeout: 1500,
+      });
+      const candidates = stdout.split(/\r?\n/).map(line => line.trim())
+        .filter(file => executablePath(file) && path.basename(file).toLowerCase() === 'devenv.exe');
+      if (candidates.length) return candidates;
+    } catch {
+      // Continue with the next installer or App Paths if vswhere is unavailable.
+    }
+  }
+  return [];
+}
+
 export async function discoverEditors(customEditors = [], {
-  platform = process.platform, env = process.env, fileExists = isFile, readDirectory = readdir, run = execute,
+  platform = process.platform, env = process.env, fileExists = isFile, readDirectory = readdir, run = execute, overrides = {},
 } = {}) {
   const { customEditors: custom } = normalizeSettings({ customEditors });
   if (platform !== 'win32') return [...builtins, ...custom].map(({ id, label }) => ({ id, label, available: false }));
@@ -160,6 +187,11 @@ export async function discoverEditors(customEditors = [], {
   const pathDirs = (getEnv(env, 'PATH') ?? '').split(';').map(dir => absolutePath(dir, env)).filter(Boolean);
 
   const detected = await Promise.all(builtins.map(async ({ id, label, names, folders, fallback }) => {
+    const override = overrides[id];
+    if (override) {
+      const available = await fileExists(override) && (id !== 'trae-cn' || await fileExists(path.join(path.dirname(override), ...traeCli)));
+      return { id, label, available, exe: override };
+    }
     const dirs = id === 'rider'
       ? await riderBinDirectories(programDirs, local, readDirectory)
       : appDirs.flatMap(dir => folders.map(folder => path.join(dir, folder)));
@@ -180,7 +212,9 @@ export async function discoverEditors(customEditors = [], {
     }
     const candidates = dirs.flatMap(dir => names.map(name => path.join(dir, name)));
     if (fallback) candidates.unshift(fallback);
-    const exe = await locate(candidates) ?? await locate(await appPaths(names, env, run));
+    let exe = await locate(candidates);
+    if (!exe && id === 'visual-studio') exe = await locate(await visualStudioPaths(programDirs, fileExists, run));
+    exe ??= await locate(await appPaths(names, env, run));
     return { id, label, available: !!exe, exe };
   }));
 
@@ -208,7 +242,8 @@ export async function launchEditor(editor, workspace, file, line, {
   let args;
   if (editor.custom) {
     const values = { file, workspace, line: String(line ?? 1) };
-    args = (editor.args ?? ['{file}']).map(arg => arg.replace(/\{(file|workspace|line)\}/g, (_, key) => values[key]));
+    const template = editor.args?.length ? editor.args : ['{file}'];
+    args = template.map(arg => arg.replace(/\{(file|workspace|line)\}/g, (_, key) => values[key]));
   } else {
     switch (editor.id) {
       case 'trae-cn':
@@ -219,6 +254,9 @@ export async function launchEditor(editor, workspace, file, line, {
       case 'vscode':
       case 'cursor':
         args = line === undefined ? [workspace, file] : ['--goto', workspace, target];
+        break;
+      case 'visual-studio':
+        args = ['/Edit', file];
         break;
       case 'rider':
         args = line === undefined ? [file] : ['--line', String(line), file];

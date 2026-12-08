@@ -95,7 +95,7 @@ export function makeOpenHandler(ctx, {
       const settings = readSettings();
       const editorId = pickEditor(settings.rules, path);
       if (!editorId || editorId === 'preview') return reply(res, 404, 'no-rule');
-      const editor = (await discover(settings.customEditors)).find(candidate => candidate.id === editorId);
+      const editor = (await discover(settings.customEditors, { overrides: settings.overrides })).find(candidate => candidate.id === editorId);
       if (!editor?.available) return reply(res, 404, 'editor-unavailable');
       await launch(editor, workspace, file, line);
       return reply(res, 200, { ok: true });
@@ -120,7 +120,9 @@ export function makeSettingsHandler(ctx, readSettings, saveSettings, discover = 
     } else settings = readSettings();
     let editors;
     try {
-      editors = (await discover(settings.customEditors)).map(({ id, label, available }) => ({ id, label, available }));
+      editors = (await discover(settings.customEditors, { overrides: settings.overrides })).map(({ id, label, available, exe, custom }) => ({
+        id, label, available, ...(!custom && exe ? { exe } : {}),
+      }));
     } catch {
       return reply(res, 500, 'detection-failed');
     }

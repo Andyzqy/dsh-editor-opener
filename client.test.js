@@ -93,7 +93,7 @@ test('registers localized settings in the official slot and sends only configura
   store.start();
   await settle();
   assert.equal(store.getSnapshot().draft.rules[0].extensions, '.cs, Dockerfile; *.tar.gz');
-  const changed = { rules: [{ extensions: 'Dockerfile', editor: 'preview' }], customEditors: [] };
+  const changed = { rules: [{ extensions: 'Dockerfile', editor: 'preview' }], customEditors: [], overrides: {} };
   store.edit('rules', list => list.map(rule => ({ ...rule, extensions: 'D', editor: 'preview' })));
   store.edit('rules', list => list.map(rule => ({ ...rule, extensions: 'Dockerfile' })));
   assert.equal(store.getSnapshot().status, 'pending');
@@ -123,7 +123,7 @@ test('flushes on navigation without losing drafts and preserves the saved versio
   plugin.listeners.get('beforeunload')({ preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
   await settle();
-  assert.deepEqual(plugin.puts(), [{ rules: [{ extensions: '.js', editor: 'trae-cn' }], customEditors: [editor] }]);
+  assert.deepEqual(plugin.puts(), [{ rules: [{ extensions: '.js', editor: 'trae-cn' }], customEditors: [editor], overrides: {} }]);
   assert.equal(store.getSnapshot().draft.rules.length, 2);
   assert.equal(store.getSnapshot().draft.customEditors[0].exe, 'relative.exe');
   assert.equal(store.getSnapshot().accepted.customEditors[0].exe, editor.exe);
@@ -207,6 +207,24 @@ test('browse posts empty JSON, leaves cancellation alone, reports errors and ign
   await select;
   await plugin.tick();
   assert.equal(plugin.puts()[0].customEditors[0].exe, 'C:/Selected.exe');
+});
+
+test('autosaves a browsed built-in override, keeps it for invalid typing, and clears it on reset', async () => {
+  const path = 'C:/Editors/Trae CN.exe';
+  const plugin = activate({ pick: async () => ({ ok: true, json: async () => ({ path }) }) });
+  const { store } = plugin.settings().inject();
+  store.start();
+  await settle();
+  await store.browse('trae-cn', value => store.updateOverride('trae-cn', value));
+  await plugin.tick();
+  assert.deepEqual(plugin.puts().map(body => body.overrides), [{ 'trae-cn': path }]);
+  store.updateOverride('trae-cn', 'partial');
+  await plugin.tick();
+  assert.equal(store.getSnapshot().invalid, true);
+  assert.equal(plugin.puts().length, 1);
+  store.updateOverride('trae-cn', '');
+  await plugin.tick();
+  assert.deepEqual(plugin.puts().map(body => body.overrides), [{ 'trae-cn': path }, {}]);
 });
 
 test('publishes a generic action and posts the captured reference', async () => {

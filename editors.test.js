@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { defaults, discoverEditors, launchEditor, normalizeSettings, pickEditor } from './editors.js';
+import { discoverEditors, launchEditor, normalizeSettings, pickEditor } from './editors.js';
 
 const custom = { id: 'mine', label: 'My Editor', exe: 'D:\\My Editor\\editor.exe' };
 const workspace = 'D:\\A Workspace';
@@ -12,16 +12,16 @@ function dirEntry(name) {
 }
 
 test('normalizes settings without mutating defaults or input', () => {
-  assert.deepEqual(normalizeSettings(), { rules: [{ extensions: '.cs', editor: 'trae-cn' }], customEditors: [] });
+  assert.deepEqual(normalizeSettings(), { rules: [], customEditors: [], overrides: {} });
   const normalized = normalizeSettings({
     rules: [{ extensions: '  *.ts; .js  ', editor: ' mine ' }],
     customEditors: [{ ...custom, extra: true }],
   });
   assert.deepEqual(normalized, {
     rules: [{ extensions: '*.ts; .js', editor: 'mine' }],
-    customEditors: [{ ...custom, args: ['{file}'] }],
+    customEditors: [{ ...custom, args: [] }],
+    overrides: {},
   });
-  assert.notEqual(normalizeSettings().rules[0], defaults.rules[0]);
   assert.deepEqual(normalizeSettings({ rules: [], customEditors: [{ ...custom, args: [] }] }).rules, []);
   assert.deepEqual(normalizeSettings({ customEditors: [{ ...custom, args: [] }] }).customEditors[0].args, []);
 });
@@ -64,13 +64,14 @@ test('finds Windows editors in install folders, PATH, Rider Toolbox and App Path
   const available = new Map([
     ['trae-cn', 'D:\\Trae CN\\Trae CN.exe'],
     ['vscode', 'F:\\VS Code\\Code.exe'],
+    ['visual-studio', 'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe'],
     ['cursor', 'C:\\User\\Programs\\Cursor\\Cursor.exe'],
     ['rider', 'C:\\User\\JetBrains\\Toolbox\\apps\\Rider\\ch-0\\2025.2\\bin\\rider64.exe'],
     ['sublime-text', 'C:\\Program Files\\Sublime Text\\subl.exe'],
     ['notepad-plus-plus', 'C:\\Registered\\notepad++.exe'],
     ['mine', custom.exe],
   ]);
-  const files = [...available.values(), 'D:\\Trae CN\\resources\\app\\out\\cli.js'];
+  const files = [...available.values(), 'C:\\Program Files\\Microsoft Visual Studio\\Installer\\vswhere.exe', 'D:\\Trae CN\\resources\\app\\out\\cli.js'];
   const lookups = [];
   const editors = await discoverEditors([custom], {
     platform: 'win32',
@@ -85,6 +86,10 @@ test('finds Windows editors in install folders, PATH, Rider Toolbox and App Path
       return [];
     },
     run: async (exe, args, options) => {
+      if (exe.endsWith('vswhere.exe')) {
+        assert(args.includes('Common7\\IDE\\devenv.exe'));
+        return { stdout: available.get('visual-studio') + '\r\n' };
+      }
       lookups.push(args[1]);
       assert.equal(exe, 'C:\\Windows\\System32\\reg.exe');
       assert.equal(options.shell, false);
@@ -97,12 +102,28 @@ test('finds Windows editors in install folders, PATH, Rider Toolbox and App Path
   assert(lookups.every(key => key.includes('\\App Paths\\notepad++.exe')));
 });
 
+test('manual paths take precedence and clearing the override restores detection', async () => {
+  const manual = 'D:\\Tools\\Code.exe';
+  const automatic = 'C:\\Program Files\\Microsoft VS Code\\Code.exe';
+  const options = {
+    platform: 'win32', env: { ProgramFiles: 'C:\\Program Files' },
+    fileExists: async value => [manual, automatic].includes(value),
+    readDirectory: async () => [], run: async () => ({ stdout: '' }),
+  };
+  const find = async overrides => (await discoverEditors([], { ...options, overrides })).find(editor => editor.id === 'vscode');
+  assert.equal((await find({ vscode: manual })).exe, manual);
+  assert.equal((await find({ vscode: 'D:\\Missing.exe' })).available, false);
+  assert.equal((await find({})).exe, automatic);
+  assert.throws(() => normalizeSettings({ overrides: { vscode: 'Code.exe' } }), TypeError);
+  assert.throws(() => normalizeSettings({ overrides: { unknown: manual } }), TypeError);
+});
+
 test('requires a Trae CLI script and reports missing editors', async () => {
   const editors = await discoverEditors([custom], {
     platform: 'win32', env: {}, fileExists: async name => name === 'D:\\Trae CN\\Trae CN.exe',
     readDirectory: async () => [], run: async () => ({ stdout: '' }),
   });
-  assert.equal(editors.length, 7);
+  assert.equal(editors.length, 8);
   assert(editors.every(editor => !editor.available));
   assert((await discoverEditors([custom], { platform: 'linux' })).every(editor => !editor.available));
 });
@@ -123,6 +144,7 @@ test('launches editor executables with fixed argument arrays and optional line',
   for (const [id, exe, withLine, withoutLine] of [
     ['vscode', 'Code.exe', ['--goto', workspace, `${file}:42:1`], [workspace, file]],
     ['cursor', 'Cursor.exe', ['--goto', workspace, `${file}:42:1`], [workspace, file]],
+    ['visual-studio', 'devenv.exe', ['/Edit', file], ['/Edit', file]],
     ['rider', 'rider64.exe', ['--line', '42', file], [file]],
     ['sublime-text', 'subl.exe', [`${file}:42:1`], [file]],
     ['notepad-plus-plus', 'notepad++.exe', ['-n42', file], [file]],
@@ -153,7 +175,7 @@ test('expands custom args once and surfaces launch errors', async () => {
   const calls = [];
   const editor = { ...custom, available: true, custom: true };
   const options = { spawnProcess: fakeSpawn(calls), env: {} };
-  await launchEditor(editor, workspace, file, undefined, options);
+  await launchEditor({ ...editor, args: [] }, workspace, file, undefined, options);
   await launchEditor({ ...editor, args: ['{workspace}', '{file}:{line}', 'line={line}'] }, workspace, file, 42, options);
   await launchEditor({ ...editor, args: ['{file}:{line}'] }, workspace, file, undefined, options);
   assert.deepEqual(calls.map(call => call.args), [[file], [workspace, `${file}:42`, 'line=42'], [`${file}:1`]]);
