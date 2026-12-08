@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
         pending: 'Changes waiting to save…', saving: 'Saving…', saved: 'Complete changes saved.',
         invalid: 'Incomplete or invalid rows stay as drafts until you reload or close this page. Check the rule patterns, editor choices, and .exe paths.',
         saveFailed: 'Could not save editor settings. Check the paths and rules, then try again.',
-        changePath: 'Change path', resetPath: 'Use automatic detection', currentPath: 'Current selection',
+        resetPath: 'Use automatic detection',
         invalidPath: 'Enter a full Windows path ending in .exe.',
         browse: 'Browse…', picking: 'Choosing an executable…', pickFailed: 'Could not open the executable picker. Try again or enter the path.',
       },
@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
         pending: '更改等待保存…', saving: '正在保存…', saved: '已保存完整的更改。',
         invalid: '不完整或无效的条目将保留为草稿，重新加载或关闭页面后会丢失。请检查匹配规则、编辑器和 .exe 路径。',
         saveFailed: '无法保存编辑器设置。请检查路径和规则后重试。',
-        changePath: '更改路径', resetPath: '恢复自动检测', currentPath: '当前选择',
+        resetPath: '恢复自动检测',
         invalidPath: '请输入以 .exe 结尾的 Windows 完整路径。',
         browse: '浏览…', picking: '正在选择可执行文件…', pickFailed: '无法打开可执行文件选择器。请重试或手动输入路径。',
       },
@@ -71,9 +71,13 @@ window.__ModuleLoader__.load({
       .editor-opener-settings button:hover:not(:disabled) { background: var(--dsw-alias-hover-overlay); }
       .editor-opener-settings button:disabled { opacity: .55; cursor: default; }
       .editor-opener-settings .eo-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-      .editor-opener-settings .eo-editor-status { display: grid; min-width: 0; }
-      .editor-opener-settings .eo-editor-status code { overflow-wrap: anywhere; }
-      .editor-opener-settings .eo-editor-status summary { cursor: pointer; margin-block-end: 4px; }
+      .editor-opener-settings .eo-editor-status { display: flex; align-items: center; justify-content: flex-start; gap: 4px 8px; padding-block: 6px; }
+      .editor-opener-settings .eo-editor-name { flex: 0 0 10.5rem; max-width: 100%; }
+      .editor-opener-settings .eo-builtin-path { flex: 1 1 12rem; min-width: 0; }
+      .editor-opener-settings .eo-editor-status button { white-space: nowrap; font-size: 12px; }
+      .editor-opener-settings .eo-editor-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; max-width: 100%; }
+      .editor-opener-settings .eo-editor-message { flex-basis: 100%; }
+      .editor-opener-settings .eo-editor-announcement:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       .editor-opener-settings .eo-path { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
     `;
 
@@ -441,18 +445,25 @@ window.__ModuleLoader__.load({
             const errorId = `${helpId}-${id}-path-error`;
             const setPath = value => { store.dismissPicker(id); store.updateOverride(id, value); };
             return h('li', { key: id, className: 'eo-editor-status' },
-              h('div', null, label, ' · ', h('span', { className: 'eo-help' }, t(detection))),
-              builtin && exe && h('div', { className: 'eo-help' }, t('currentPath'), ' ', h('code', null, exe)),
-              builtin && h('details', null, h('summary', { 'aria-label': `${t('changePath')} — ${label}` }, t('changePath')),
-                h('div', { className: 'eo-path' },
-                  input('exe', override ?? exe ?? '', setPath, {
-                    spellCheck: false, 'aria-label': `${label} — ${t('exe')}`,
-                    'aria-invalid': invalidPath || undefined, 'aria-describedby': invalidPath ? errorId : undefined,
-                  }),
-                  button('browse', () => store.browse(id, value => store.updateOverride(id, value)), picker?.status === 'picking', { 'aria-label': `${t('browse')} — ${label}` })),
-                invalidPath && h('p', { id: errorId, role: 'alert', className: 'eo-help' }, t('invalidPath')),
-                button('resetPath', () => setPath(undefined), !override && !accepted.overrides[id]),
-                picker?.id === id && h('p', { role: picker.status === 'pickFailed' ? 'alert' : 'status' }, t(picker.status))));
+              h('div', { className: 'eo-editor-name' }, label, ' · ', h('span', { className: 'eo-help' }, t(detection))),
+              builtin && h('input', {
+                className: 'eo-builtin-path', type: 'text', value: override ?? exe ?? '', title: override ?? exe,
+                spellCheck: false, placeholder: t('exe'), 'aria-label': `${label} — ${t('exe')}`,
+                'aria-invalid': invalidPath || undefined, 'aria-describedby': invalidPath ? errorId : undefined,
+                onChange: event => setPath(event.target.value),
+                onBlur: () => { if (override !== undefined && !typed) store.updateOverride(id, undefined); },
+              }),
+              builtin && h('div', { className: 'eo-editor-actions' },
+                button('browse', () => store.browse(id, value => store.updateOverride(id, value)),
+                  picker?.status === 'picking', { 'aria-label': `${t('browse')} — ${label}` }),
+                button('resetPath', () => setPath(undefined), override === undefined && !accepted.overrides[id],
+                  { 'aria-label': `${t('resetPath')} — ${label}` })),
+              builtin && h('span', {
+                className: 'eo-editor-announcement eo-editor-message',
+                role: 'status',
+              }, picker?.id === id && picker.status === 'picking' ? t('picking') : null),
+              invalidPath && h('p', { id: errorId, role: 'alert', className: 'eo-help eo-editor-message' }, t('invalidPath')),
+              builtin && picker?.id === id && picker.status === 'pickFailed' && h('p', { className: 'eo-editor-message', role: 'alert' }, t('pickFailed')));
           }))),
           h('section', { 'aria-labelledby': `${helpId}-rules-title` },
             h('h2', { id: `${helpId}-rules-title` }, t('rules')),
