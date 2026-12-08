@@ -58,6 +58,7 @@ window.__ModuleLoader__.load({
       .editor-opener-settings h2 { font-size: 14px; line-height: 20px; font-weight: 600; }
       .editor-opener-settings .eo-editor-list > summary { cursor: pointer; }
       .editor-opener-settings .eo-editor-list > summary h2 { display: inline; }
+      .editor-opener-settings .eo-editor-list > summary .eo-help { margin-inline-start: 8px; }
       .editor-opener-settings .eo-editor-list > ul { margin-block-start: 6px; }
       .editor-opener-settings :is(.eo-settings-notice, .eo-editor-message, label, legend) { font-size: 12px; line-height: 18px; }
       .editor-opener-settings .eo-help { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
@@ -418,7 +419,7 @@ window.__ModuleLoader__.load({
               updateEditor(editor.id, () => ({ exe }));
             }, { required: true, spellCheck: false }),
             button('browse', () => store.browse(editor.id), picker?.status === 'picking', { 'aria-label': `${t('browse')} — ${legend}` })),
-          picker?.id === editor.id && h('p', { role: picker.status === 'pickFailed' ? 'alert' : 'status' }, t(picker.status)),
+          picker?.id === editor.id && h('p', { className: 'eo-help', role: picker.status === 'pickFailed' ? 'alert' : 'status' }, t(picker.status)),
           h('fieldset', null, h('legend', null, t('args')),
             editor.args.map((value, argIndex) => h('div', { key: argIndex },
               h('label', null, `${t('argument')} ${argIndex + 1}`, h('input', {
@@ -440,7 +441,11 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'editor-opener-settings' }, style,
         notice,
         h('form', { onSubmit: event => event.preventDefault(), 'aria-label': t('title') },
-          h('details', { className: 'eo-editor-list' }, h('summary', null, h('h2', null, t('detected'))), h('ul', null, availability.map(({ id, label, status, exe }) => {
+          h('details', { className: 'eo-editor-list' }, h('summary', null, h('h2', null, t('detected')),
+            builtins.some(({ id }) => draft.overrides[id]?.trim() && !executablePath(draft.overrides[id].trim()))
+              && h('span', { className: 'eo-help' }, t('invalidPath')),
+            picker?.status === 'pickFailed' && builtins.some(({ id }) => id === picker.id)
+              && h('span', { className: 'eo-help' }, t('pickFailed'))), h('ul', null, availability.map(({ id, label, status, exe }) => {
             const builtin = builtins.some(editor => editor.id === id);
             const override = draft.overrides[id];
             const typed = override?.trim() ?? '';
