@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-editor-opener
+      name: '@local/dsh-editor-opener'
