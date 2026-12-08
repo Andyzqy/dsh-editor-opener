@@ -1,10 +1,12 @@
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { defaults, discoverEditors, launchEditor, normalizeSettings, pickEditor } from './editors.js';
+import { pickExecutable } from './picker.js';
 
 export const inject = ['webServer', 'connection', 'sessions', 'configEditor'];
 const openRoute = '/editor-opener/open';
 const settingsRoute = '/editor-opener/settings';
+const pickerRoute = '/editor-opener/pick-executable';
 const sessionPattern = /^session-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 export const Config = {
@@ -130,6 +132,35 @@ export function makeSettingsHandler(ctx, readSettings, saveSettings, discover = 
   };
 }
 
+export function makePickerHandler(ctx, pick) {
+  let picking = false;
+  return async (req, res) => {
+    if (!requireOwner(ctx, req, res)) return;
+    if (req.method !== 'POST') {
+      res.setHeader('allow', 'POST');
+      return reply(res, 405, 'method');
+    }
+    if (!isJson(req)) return reply(res, 415, 'invalid-picker-request');
+    try {
+      const body = await readJson(req, 256);
+      if (!body || Array.isArray(body) || typeof body !== 'object' || Object.keys(body).length) {
+        return reply(res, 400, 'invalid-picker-request');
+      }
+    } catch {
+      return reply(res, 400, 'invalid-picker-request');
+    }
+    if (picking) return reply(res, 409, 'picker-busy');
+    picking = true;
+    try {
+      return reply(res, 200, { path: await pick() });
+    } catch {
+      return reply(res, 502, 'picker-failed');
+    } finally {
+      picking = false;
+    }
+  };
+}
+
 export function apply(ctx, config) {
   if (process.platform !== 'win32') return;
   const entry = ctx.fiber.entry;
@@ -142,4 +173,5 @@ export function apply(ctx, config) {
   };
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: openRoute, handler: makeOpenHandler(ctx, { readSettings }) }));
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: settingsRoute, handler: makeSettingsHandler(ctx, readSettings, saveSettings) }));
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: pickerRoute, handler: makePickerHandler(ctx, pickExecutable) }));
 }

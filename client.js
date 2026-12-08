@@ -1,7 +1,7 @@
 window.__ModuleLoader__.load({
   id: '@local/dsh-editor-opener',
   factory(require) {
-    const { createElement: h, useEffect, useId, useRef, useState } = require('react');
+    const { createElement: h, useEffect, useId, useSyncExternalStore } = require('react');
     const namespace = 'editor-opener';
     const sessionFilePrefix = 'dsh-resource://file/session/';
     const dictionaries = {
@@ -21,8 +21,10 @@ window.__ModuleLoader__.load({
         argsHelpBefore: 'Each field is passed as one argument. You can use ', argsHelpAfter: '.',
         removeArg: 'Remove argument', addArg: 'Add argument',
         editorUsed: 'Change or remove rules that use this editor before removing it.',
-        save: 'Save changes', saving: 'Saving…', saved: 'Editor settings saved.',
+        pending: 'Changes waiting to save…', saving: 'Saving…', saved: 'Complete changes saved.',
+        invalid: 'Incomplete or invalid rows stay as drafts until you reload or close this page. Check the rule patterns, editor choices, and .exe paths.',
         saveFailed: 'Could not save editor settings. Check the paths and rules, then try again.',
+        browse: 'Browse…', picking: 'Choosing an executable…', pickFailed: 'Could not open the executable picker. Try again or enter the path.',
       },
       zh: {
         title: '外部编辑器', open: '在外部编辑器中打开', failure: '无法在外部编辑器中打开',
@@ -40,8 +42,10 @@ window.__ModuleLoader__.load({
         argsHelpBefore: '每个字段作为一个参数传入。可使用 ', argsHelpAfter: '。',
         removeArg: '移除参数', addArg: '添加参数',
         editorUsed: '移除此编辑器前，请先修改或移除使用它的规则。',
-        save: '保存更改', saving: '正在保存…', saved: '编辑器设置已保存。',
+        pending: '更改等待保存…', saving: '正在保存…', saved: '已保存完整的更改。',
+        invalid: '不完整或无效的条目将保留为草稿，重新加载或关闭页面后会丢失。请检查匹配规则、编辑器和 .exe 路径。',
         saveFailed: '无法保存编辑器设置。请检查路径和规则后重试。',
+        browse: '浏览…', picking: '正在选择可执行文件…', pickFailed: '无法打开可执行文件选择器。请重试或手动输入路径。',
       },
     };
     const styles = `
@@ -63,7 +67,7 @@ window.__ModuleLoader__.load({
       .editor-opener-settings button:hover:not(:disabled) { background: var(--dsw-alias-hover-overlay); }
       .editor-opener-settings button:disabled { opacity: .55; cursor: default; }
       .editor-opener-settings .eo-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-      .editor-opener-settings .eo-save { font-weight: 600; }
+      .editor-opener-settings .eo-path { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
     `;
 
     function matchRule(rules, path) {
@@ -127,61 +131,189 @@ window.__ModuleLoader__.load({
       return snapshot;
     }
 
-    function Settings({ t, load, save }) {
-      const [draft, setDraft] = useState(null);
-      const [accepted, setAccepted] = useState(null);
-      const [status, setStatus] = useState('loading');
-      const [detail, setDetail] = useState(null);
-      const [attempt, setAttempt] = useState(0);
-      const rowCounter = useRef(0);
-      const mounted = useRef(false);
-      const helpId = useId();
+    // Match the host's executable syntax check. Only the host can check file availability.
+    function executablePath(path) {
+      return typeof path === 'string' && (/^[a-z]:[\\/]/i.test(path) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]/.test(path))
+        && !/[\0\r\n"<>|]/.test(path) && /\.exe$/i.test(path);
+    }
 
-      function accept(snapshot) {
-        const value = {
-          ...snapshot,
-          rules: snapshot.rules.map(rule => ({ ...rule, key: ++rowCounter.current })),
-        };
-        setAccepted(value);
-        setDraft(value);
+    async function pickExecutable() {
+      const response = await fetch('editor-opener/pick-executable', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      });
+      if (!response.ok) throw new Error('Executable picker request failed');
+      const result = await response.json();
+      if (result?.path !== null && !executablePath(result?.path)) throw new Error('Invalid executable picker response');
+      return result.path;
+    }
+
+    function configBody({ rules, customEditors }) {
+      return JSON.stringify({
+        rules: rules.map(({ extensions, editor }) => ({ extensions, editor })),
+        customEditors: customEditors.map(({ id, label, exe, args }) => ({ id, label, exe, args })),
+      });
+    }
+
+    function projectDraft(draft, accepted) {
+      const validText = text => !!text.trim() && !text.includes('\0');
+      const savedEditors = new Map(accepted.customEditors.map(editor => [editor.id, editor]));
+      const savedRules = new Map(accepted.rules.map(rule => [rule.key, rule]));
+      const ids = new Set(['preview', ...accepted.editors.filter(({ id }) => !savedEditors.has(id)).map(({ id }) => id)]);
+      let invalid = false;
+      const customEditors = draft.customEditors.flatMap(editor => {
+        const { id, label, exe, args } = editor;
+        if (validText(label) && executablePath(exe.trim()) && !args.some(arg => arg.includes('\0'))) {
+          ids.add(id);
+          return [{ id, label: label.trim(), exe: exe.trim(), args }];
+        }
+        invalid = true;
+        if (savedEditors.has(id)) {
+          ids.add(id);
+          return [savedEditors.get(id)];
+        }
+        return [];
+      });
+      const retained = new Set(ids);
+      const rules = draft.rules.flatMap(rule => {
+        const { key, extensions, editor } = rule;
+        if (validText(extensions) && extensions.split(/[,;\s]+/).some(Boolean) && retained.has(editor)) {
+          return [{ key, extensions: extensions.trim(), editor }];
+        }
+        invalid = true;
+        const saved = savedRules.get(key);
+        if (!saved) return [];
+        if (!ids.has(saved.editor)) {
+          // An unfinished existing rule still needs its last saved editor.
+          ids.add(saved.editor);
+          customEditors.push(savedEditors.get(saved.editor));
+        }
+        return [saved];
+      });
+      return { rules, customEditors, invalid };
+    }
+
+    // This store belongs to the Client plugin instance, so the panel can unmount while a write is pending.
+    function createSettingsStore(load, save) {
+      const listeners = new Set();
+      let state = { status: 'loading', draft: null, accepted: null, invalid: false, picker: null };
+      let loading;
+      let timer;
+      let inFlight = false;
+      let ready = false;
+      let failed;
+      // A transport failure may arrive after the host has already committed the PUT.
+      let uncertain = false;
+      let saved = false;
+      let rowCounter = 0;
+
+      function publish(patch) {
+        state = { ...state, ...patch };
+        for (const listener of listeners) listener();
       }
 
-      useEffect(() => {
-        mounted.current = true;
-        let current = true;
-        load(true).then(snapshot => {
-          if (!current) return;
-          accept(snapshot);
-          setStatus(null);
-        }, () => { if (current) setStatus('loadFailed'); });
-        return () => { current = false; mounted.current = false; };
-      }, [attempt, load]);
+      function start() {
+        if (loading || state.draft) return;
+        publish({ status: 'loading' });
+        loading = load(true).then(snapshot => {
+          const accepted = { ...snapshot, rules: snapshot.rules.map(rule => ({ ...rule, key: ++rowCounter })) };
+          publish({ draft: { rules: accepted.rules, customEditors: accepted.customEditors }, accepted, status: null });
+        }, () => publish({ status: 'loadFailed' })).finally(() => { loading = undefined; });
+      }
 
-      async function submit(event) {
-        event.preventDefault();
-        if (status === 'saving' || draft === accepted) return;
-        setStatus('saving');
-        const { rules, customEditors } = draft;
-        try {
-          const result = await save({ rules: rules.map(({ extensions, editor }) => ({ extensions, editor })), customEditors });
-          if (!mounted.current) return;
-          accept(result);
-          setStatus('saved');
-        } catch (error) {
-          if (mounted.current) {
-            setDetail(error.cause);
-            setStatus('saveFailed');
-          }
-        }
+      function candidate() {
+        if (!state.draft) return;
+        const config = projectDraft(state.draft, state.accepted);
+        const body = configBody(config);
+        return { config, body, dirty: uncertain || body !== configBody(state.accepted) };
+      }
+
+      function show(next = candidate()) {
+        if (!next) return;
+        const status = failed?.body === next.body ? 'saveFailed'
+          : inFlight ? 'saving' : next.dirty ? 'pending' : saved ? 'saved' : null;
+        publish({ status, detail: status === 'saveFailed' ? failed.detail : null, invalid: next.config.invalid });
+      }
+
+      function flush() {
+        clearTimeout(timer);
+        timer = undefined;
+        ready = true;
+        const next = candidate();
+        if (inFlight || !next?.dirty || failed?.body === next.body) return;
+        ready = false;
+        inFlight = true;
+        show(next);
+        void save(next.body).then(snapshot => {
+          uncertain = false;
+          saved = true;
+          // Update the saved baseline and detection only. The draft may have changed during the request.
+          state = { ...state, accepted: {
+            ...snapshot, rules: snapshot.rules.map((rule, i) => ({ ...rule, key: next.config.rules[i].key })),
+          } };
+        }, error => {
+          uncertain = true;
+          failed = { body: next.body, detail: error.cause };
+        }).finally(() => {
+          inFlight = false;
+          show();
+          if (ready) flush();
+        });
       }
 
       function edit(list, change) {
-        setDraft(value => ({ ...value, [list]: change(value[list]) }));
-        setDetail(null);
-        setStatus(null);
+        const draft = { ...state.draft, [list]: change(state.draft[list]) };
+        state = { ...state, draft };
+        const next = candidate();
+        if (failed?.body !== next.body) failed = undefined;
+        show(next);
+        clearTimeout(timer);
+        ready = false;
+        timer = next.dirty || inFlight ? setTimeout(flush, 400) : undefined;
       }
+
+      function updateEditor(id, change) {
+        edit('customEditors', editors => editors.map(editor => editor.id === id ? { ...editor, ...change(editor) } : editor));
+      }
+
+      async function browse(id) {
+        if (state.picker?.status === 'picking') return;
+        publish({ picker: { id, status: 'picking' } });
+        try {
+          const path = await pickExecutable();
+          const current = state.picker?.id === id;
+          publish({ picker: null });
+          if (current && path !== null) updateEditor(id, () => ({ exe: path }));
+        } catch {
+          publish({ picker: state.picker?.id === id ? { id, status: 'pickFailed' } : null });
+        }
+      }
+
+      function dismissPicker(id) {
+        if (state.picker?.id !== id) return;
+        // Keep the single-dialog lock until this request settles, even if the row is removed or edited.
+        publish({ picker: state.picker.status === 'picking' ? { id: null, status: 'picking' } : null });
+      }
+
+      return {
+        getSnapshot: () => state,
+        subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+        start, edit, updateEditor, browse, dismissPicker, flush,
+        pending: () => inFlight || !!candidate()?.dirty,
+        retry() { if (!state.draft) start(); else { failed = undefined; flush(); } },
+        addRule() { edit('rules', rules => [...rules, { key: ++rowCounter, extensions: '', editor: '' }]); },
+      };
+    }
+
+    function Settings({ t, store }) {
+      const { draft, accepted, status, detail, invalid, picker } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+      const helpId = useId();
+      useEffect(() => {
+        store.start();
+        return store.flush;
+      }, [store]);
+
+      const { edit, updateEditor } = store;
       const updateRule = (key, patch) => edit('rules', rules => rules.map(rule => rule.key === key ? { ...rule, ...patch } : rule));
-      const updateEditor = (id, patch) => edit('customEditors', editors => editors.map(editor => editor.id === id ? { ...editor, ...patch } : editor));
       function moveRule(from, to) {
         edit('rules', rules => {
           const next = [...rules];
@@ -190,33 +322,36 @@ window.__ModuleLoader__.load({
         });
       }
 
-      const saving = status === 'saving';
       const button = (label, onClick, disabled = false, props = {}) => h('button', {
-        type: 'button', onClick, disabled: saving || disabled, ...props,
+        type: 'button', onClick, disabled, ...props,
       }, t(label));
       const input = (label, value, onChange, props = {}) => h('label', null, t(label), h('input', {
-        type: 'text', value, disabled: saving, onChange: event => onChange(event.target.value), ...props,
+        type: 'text', value, onChange: event => onChange(event.target.value), ...props,
       }));
-      const notice = h('div', { role: status?.endsWith('Failed') ? 'alert' : 'status' }, status && t(status),
-        status === 'saveFailed' && detail && h('p', { className: 'eo-help' }, detail));
+      const notice = h('div', null,
+        h('div', { role: 'status' }, status && !status.endsWith('Failed') && t(status), invalid && h('p', null, t('invalid')),
+          picker?.status === 'picking' && picker.id === null && h('p', null, t('picking'))),
+        status?.endsWith('Failed') && h('div', null,
+          h('div', { role: 'alert' }, t(status), detail && h('p', { className: 'eo-help' }, detail)),
+          button('retry', store.retry)));
       const style = h('style', null, styles);
-      if (!draft) return h('div', { className: 'editor-opener-settings' }, style, notice,
-        status === 'loadFailed' && button('retry', () => { setStatus('loading'); setAttempt(value => value + 1); }));
+      if (!draft) return h('div', { className: 'editor-opener-settings' }, style, notice);
 
       const customIds = new Set(draft.customEditors.map(editor => editor.id));
       const acceptedCustomIds = new Set(accepted.customEditors.map(editor => editor.id));
-      const builtins = draft.editors.filter(editor => editor.id !== 'preview' && !acceptedCustomIds.has(editor.id) && !customIds.has(editor.id));
+      const builtins = accepted.editors.filter(editor => editor.id !== 'preview' && !acceptedCustomIds.has(editor.id) && !customIds.has(editor.id));
       const availability = [
         ...builtins.map(editor => ({ ...editor, status: editor.available ? 'available' : 'notDetected' })),
         ...draft.customEditors.map(({ id, exe, label }) => {
           const previous = accepted.customEditors.find(editor => editor.id === id);
-          const detected = draft.editors.find(editor => editor.id === id);
-          const changedPath = previous?.exe !== exe;
+          const detected = accepted.editors.find(editor => editor.id === id);
+          const changedPath = previous?.exe !== exe.trim();
           const status = changedPath ? 'pendingDetection' : detected?.available ? 'available' : 'notDetected';
           return { id, label: label.trim() || t('customEditor'), status };
         }),
       ];
       const choices = [{ id: 'preview', label: t('preview') }, ...availability];
+      const retainedRules = projectDraft(draft, accepted).rules;
       const rules = draft.rules.map((rule, index) => {
         const legend = `${t('rule')} ${index + 1}`;
         return h('fieldset', { key: rule.key }, h('legend', null, legend),
@@ -224,7 +359,7 @@ window.__ModuleLoader__.load({
             required: true, placeholder: 'Dockerfile, .cs, *.tar.gz', 'aria-describedby': `${helpId}-rules`,
           }),
           h('label', null, t('editor'), h('select', {
-            value: rule.editor, required: true, disabled: saving,
+            value: rule.editor, required: true,
             onChange: event => updateRule(rule.key, { editor: event.target.value }),
           },
           h('option', { value: '', disabled: true }, t('selectEditor')),
@@ -239,27 +374,37 @@ window.__ModuleLoader__.load({
       });
       const customEditors = draft.customEditors.map((editor, index) => {
         const legend = `${t('customEditor')} ${index + 1}`;
-        const inUse = draft.rules.some(rule => rule.editor === editor.id);
+        const inUse = draft.rules.some(rule => rule.editor === editor.id) || retainedRules.some(rule => rule.editor === editor.id);
         return h('fieldset', { key: editor.id }, h('legend', null, legend),
-          input('name', editor.label, label => updateEditor(editor.id, { label }), { required: true }),
-          input('exe', editor.exe, exe => updateEditor(editor.id, { exe }), { required: true, spellCheck: false }),
+          input('name', editor.label, label => updateEditor(editor.id, () => ({ label })), { required: true }),
+          h('div', { className: 'eo-path' },
+            input('exe', editor.exe, exe => {
+              store.dismissPicker(editor.id);
+              updateEditor(editor.id, () => ({ exe }));
+            }, { required: true, spellCheck: false }),
+            button('browse', () => store.browse(editor.id), picker?.status === 'picking', { 'aria-label': `${t('browse')} — ${legend}` })),
+          picker?.id === editor.id && h('p', { role: picker.status === 'pickFailed' ? 'alert' : 'status' }, t(picker.status)),
           h('fieldset', null, h('legend', null, t('args')),
             editor.args.map((value, argIndex) => h('div', { key: argIndex },
               h('label', null, `${t('argument')} ${argIndex + 1}`, h('input', {
-                type: 'text', value, disabled: saving, 'aria-describedby': `${helpId}-args`,
-                spellCheck: false, onChange: event => updateEditor(editor.id, {
-                  args: editor.args.map((arg, i) => i === argIndex ? event.target.value : arg),
-                }),
+                type: 'text', value, 'aria-describedby': `${helpId}-args`,
+                spellCheck: false, onChange: event => updateEditor(editor.id, ({ args }) => ({
+                  args: args.map((arg, i) => i === argIndex ? event.target.value : arg),
+                })),
               })),
-              button('removeArg', () => updateEditor(editor.id, { args: editor.args.filter((_, i) => i !== argIndex) }), false,
+              button('removeArg', () => updateEditor(editor.id, ({ args }) => ({ args: args.filter((_, i) => i !== argIndex) })), false,
                 { 'aria-label': `${t('removeArg')} ${argIndex + 1} — ${legend}` }))),
-            button('addArg', () => updateEditor(editor.id, { args: [...editor.args, ''] }))),
-          button('removeEditor', () => edit('customEditors', list => list.filter(item => item.id !== editor.id)), inUse,
+            button('addArg', () => updateEditor(editor.id, ({ args }) => ({ args: [...args, ''] })))),
+          button('removeEditor', () => {
+            store.dismissPicker(editor.id);
+            edit('customEditors', list => list.filter(item => item.id !== editor.id));
+          }, inUse,
             { 'aria-label': `${t('removeEditor')} — ${legend}` }),
           inUse && h('p', { className: 'eo-help' }, t('editorUsed')));
       });
       return h('div', { className: 'editor-opener-settings' }, style,
-        h('form', { onSubmit: submit, 'aria-label': t('title'), 'aria-busy': saving },
+        notice,
+        h('form', { onSubmit: event => event.preventDefault(), 'aria-label': t('title') },
           h('div', null, h('h2', null, t('detected')), h('ul', null, availability.map(({ id, label, status }) => h('li', { key: id },
             h('span', null, label), h('span', { className: 'eo-help' }, t(status)))))),
           h('section', { 'aria-labelledby': `${helpId}-rules-title` },
@@ -267,7 +412,7 @@ window.__ModuleLoader__.load({
             h('p', { id: `${helpId}-rules`, className: 'eo-help' }, t('matchHelp')),
             h('p', { className: 'eo-help' }, t('previewHelp')),
             rules.length ? rules : h('p', { className: 'eo-help' }, t('noRules')),
-            button('addRule', () => edit('rules', list => [...list, { key: ++rowCounter.current, extensions: '', editor: '' }]))),
+            button('addRule', store.addRule)),
           h('section', { 'aria-labelledby': `${helpId}-custom-title` },
             h('h2', { id: `${helpId}-custom-title` }, t('custom')),
             h('p', { id: `${helpId}-args`, className: 'eo-help' }, t('argsHelpBefore'),
@@ -277,9 +422,7 @@ window.__ModuleLoader__.load({
               const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
               const id = `custom-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
               edit('customEditors', list => [...list, { id, label: '', exe: '', args: ['{file}'] }]);
-            })),
-          h('button', { type: 'submit', className: 'eo-save', disabled: saving || draft === accepted }, t('save')),
-          notice));
+            }))));
     }
 
     return {
@@ -306,17 +449,38 @@ window.__ModuleLoader__.load({
           }).finally(() => { pending = undefined; });
           return pending;
         }
-        async function save(settings) {
+        async function save(body) {
           const snapshot = await requestSettings({
-            method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings),
+            method: 'PUT', headers: { 'content-type': 'application/json' }, body, keepalive: true,
           });
           revision++;
           accept(snapshot);
           return snapshot;
         }
+        const store = createSettingsStore(load, save);
+        ctx.effect(() => {
+          function beforeUnload(event) {
+            if (!store.pending() && !store.getSnapshot().invalid) return;
+            store.flush();
+            event.preventDefault();
+            event.returnValue = true;
+          }
+          const update = () => {
+            if (store.pending() || store.getSnapshot().invalid) window.addEventListener('beforeunload', beforeUnload);
+            else window.removeEventListener('beforeunload', beforeUnload);
+          };
+          const unsubscribe = store.subscribe(update);
+          window.addEventListener('pagehide', store.flush);
+          return () => {
+            unsubscribe();
+            window.removeEventListener('beforeunload', beforeUnload);
+            window.removeEventListener('pagehide', store.flush);
+            store.flush();
+          };
+        });
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section', id: namespace, order: 90, label: () => t('title'), locale: namespace,
-          inject: () => ({ load, save }),
+          inject: () => ({ store }),
         }, Settings));
 
         ctx.effect(() => {

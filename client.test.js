@@ -7,27 +7,50 @@ const source = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
 const target = { sessionId: 'viewed', path: 'D:/Project/Test.cs', line: 42 };
 const rules = [{ extensions: '.cs, Dockerfile; *.tar.gz', editor: 'trae-cn' }];
 
-function activate({ open = async () => ({ ok: true }), getRules = async () => rules } = {}) {
+const editor = { id: 'custom-editor', label: 'Custom', exe: 'C:\\Tools\\Editor.exe', args: ['{file}'] };
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function activate({ open = async () => ({ ok: true }), getRules = async () => rules,
+  customEditors = [], put = async (value, snapshot) => ({ ok: true, json: async () => snapshot(value) }),
+  pick = async () => ({ ok: true, json: async () => ({ path: null }) }),
+} = {}) {
+  function snapshot(value) {
+    return { ...value, editors: [{ id: 'trae-cn', label: 'Trae CN', available: true },
+      ...value.customEditors.map(({ id, label }) => ({ id, label, available: true }))] };
+  }
   let registration;
   let provider;
   let settings;
   let notification;
   const disposers = [];
   const requests = [];
-  const window = { __ModuleLoader__: { load(entry) { registration = entry; } } };
+  const listeners = new Map();
+  const timers = new Map();
+  let timerId = 0;
+  const window = {
+    __ModuleLoader__: { load(entry) { registration = entry; } },
+    addEventListener(type, handler) { listeners.set(type, handler); },
+    removeEventListener(type, handler) { if (listeners.get(type) === handler) listeners.delete(type); },
+  };
   const fetch = async (url, request) => {
     requests.push({ url, ...request });
     if (url === 'editor-opener/settings') {
-      const snapshot = request.method === 'PUT' ? JSON.parse(request.body) : { rules: await getRules(), customEditors: [] };
-      return { ok: true, json: async () => ({ ...snapshot, editors: [] }) };
+      if (request.method === 'PUT') return put(JSON.parse(request.body), snapshot);
+      const value = { rules: await getRules(), customEditors };
+      return { ok: true, json: async () => snapshot(value) };
     }
+    if (url === 'editor-opener/pick-executable') return pick();
     assert.equal(url, 'editor-opener/open');
     return open();
   };
   const previews = [];
   const original = function (...args) { previews.push(args); };
   const sidebarRight = { openResource: original, openResourceIn: original };
-  runInNewContext(source, { window, fetch });
+  runInNewContext(source, {
+    window, fetch,
+    setTimeout(callback, delay) { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+  });
   assert.equal(registration.id, '@local/dsh-editor-opener');
   registration.factory(name => { assert.equal(name, 'react'); return {}; }).apply({
     sidebarRight,
@@ -43,7 +66,16 @@ function activate({ open = async () => ({ ok: true }), getRules = async () => ru
     },
   });
   return {
-    sidebarRight, previews, window, original, requests,
+    sidebarRight, previews, window, original, requests, listeners, timers,
+    async tick() {
+      for (const [id, { callback, delay }] of [...timers]) {
+        assert.equal(delay, 400);
+        timers.delete(id);
+        callback();
+      }
+      await settle();
+    },
+    puts: () => requests.filter(({ method }) => method === 'PUT').map(({ body }) => JSON.parse(body)),
     launches: () => requests.filter(({ url }) => url === 'editor-opener/open').map(({ body }) => JSON.parse(body)),
     provider: () => provider, settings: () => settings,
     notification: () => notification,
@@ -57,15 +89,124 @@ test('registers localized settings in the official slot and sends only configura
   assert.equal(section.name, 'settings.section');
   assert.equal(section.label(), 'title');
   assert.equal(section.locale, 'editor-opener');
-  const { load, save } = section.inject();
-  assert.deepEqual((await load(true)).rules, rules);
+  const { store } = section.inject();
+  store.start();
+  await settle();
+  assert.equal(store.getSnapshot().draft.rules[0].extensions, '.cs, Dockerfile; *.tar.gz');
   const changed = { rules: [{ extensions: 'Dockerfile', editor: 'preview' }], customEditors: [] };
-  await save(changed);
-  assert.deepEqual((await load()).rules, changed.rules);
+  store.edit('rules', list => list.map(rule => ({ ...rule, extensions: 'D', editor: 'preview' })));
+  store.edit('rules', list => list.map(rule => ({ ...rule, extensions: 'Dockerfile' })));
+  assert.equal(store.getSnapshot().status, 'pending');
+  assert.equal(plugin.timers.size, 1);
+  assert.deepEqual(plugin.puts(), []);
+  await plugin.tick();
+  assert.deepEqual(plugin.puts(), [changed]);
+  assert.equal(store.getSnapshot().status, 'saved');
+  assert.equal((await plugin.provider().resolve(target)).length, 0);
   assert.deepEqual(plugin.requests.map(({ method }) => method), ['GET', 'PUT']);
-  assert.deepEqual(JSON.parse(plugin.requests[1].body), changed);
   plugin.unload();
   assert.equal(plugin.settings(), undefined);
+});
+
+test('flushes on navigation without losing drafts and preserves the saved version of invalid edits', async () => {
+  const plugin = activate({ customEditors: [editor] });
+  const { store } = plugin.settings().inject();
+  store.start();
+  await settle();
+  store.addRule();
+  store.updateEditor(editor.id, () => ({ exe: 'relative.exe' }));
+  store.edit('rules', list => list.map((rule, index) => index === 0 ? { ...rule, extensions: '.js' } : rule));
+  assert.equal(store.getSnapshot().invalid, true);
+  assert.equal(store.getSnapshot().status, 'pending');
+  assert.equal(plugin.puts().length, 0);
+  let prevented = false;
+  plugin.listeners.get('beforeunload')({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  await settle();
+  assert.deepEqual(plugin.puts(), [{ rules: [{ extensions: '.js', editor: 'trae-cn' }], customEditors: [editor] }]);
+  assert.equal(store.getSnapshot().draft.rules.length, 2);
+  assert.equal(store.getSnapshot().draft.customEditors[0].exe, 'relative.exe');
+  assert.equal(store.getSnapshot().accepted.customEditors[0].exe, editor.exe);
+  assert.equal(plugin.settings().inject().store, store);
+  plugin.unload();
+});
+
+test('serializes writes and preserves edits made while a write is active', async () => {
+  let finish;
+  const plugin = activate({ put: (value, snapshot) => new Promise(resolve => {
+    finish = () => resolve({ ok: true, json: async () => snapshot(value) });
+  }) });
+  const { store } = plugin.settings().inject();
+  store.start();
+  await settle();
+  const change = extensions => store.edit('rules', list => list.map(rule => ({ ...rule, extensions })));
+  change('.js');
+  await plugin.tick();
+  assert.equal(store.getSnapshot().status, 'saving');
+  change('.ts');
+  plugin.listeners.get('pagehide')();
+  assert.deepEqual(plugin.puts().map(value => value.rules[0].extensions), ['.js']);
+  finish();
+  await settle();
+  assert.deepEqual(plugin.puts().map(value => value.rules[0].extensions), ['.js', '.ts']);
+  assert.equal(store.getSnapshot().draft.rules[0].extensions, '.ts');
+  finish();
+  await settle();
+  assert.equal(store.getSnapshot().status, 'saved');
+  assert.equal(plugin.listeners.has('beforeunload'), false);
+});
+
+test('keeps failed edits, reports the error, and retries the current configuration', async () => {
+  let attempts = 0;
+  const plugin = activate({ put: async (value, snapshot) => ++attempts === 1
+    ? { ok: false, json: async () => ({ code: 'invalid-settings', message: 'Host validation detail' }) }
+    : { ok: true, json: async () => snapshot(value) } });
+  const { store } = plugin.settings().inject();
+  store.start();
+  await settle();
+  store.edit('rules', list => list.map(rule => ({ ...rule, extensions: '.txt' })));
+  await plugin.tick();
+  assert.equal(store.getSnapshot().status, 'saveFailed');
+  assert.equal(store.getSnapshot().detail, 'Host validation detail');
+  assert.equal(store.getSnapshot().draft.rules[0].extensions, '.txt');
+  store.retry();
+  await settle();
+  assert.equal(store.getSnapshot().status, 'saved');
+  assert.deepEqual(plugin.puts(), [plugin.puts()[0], plugin.puts()[0]]);
+});
+
+test('browse posts empty JSON, leaves cancellation alone, reports errors and ignores stale results', async () => {
+  let reply;
+  const plugin = activate({ customEditors: [editor], pick: () => new Promise(resolve => { reply = resolve; }) });
+  const { store } = plugin.settings().inject();
+  store.start();
+  await settle();
+  const choose = path => reply({ ok: true, json: async () => ({ path }) });
+  const browse = store.browse(editor.id);
+  assert.equal(store.getSnapshot().picker.status, 'picking');
+  choose(null);
+  await browse;
+  assert.equal(store.getSnapshot().draft.customEditors[0].exe, editor.exe);
+  assert.equal(store.getSnapshot().picker, null);
+  assert.deepEqual(plugin.requests[1], {
+    url: 'editor-opener/pick-executable', method: 'POST', headers: plugin.requests[1].headers, body: '{}',
+  });
+  assert.equal(plugin.requests[1].headers['content-type'], 'application/json');
+  const error = store.browse(editor.id);
+  reply({ ok: false });
+  await error;
+  assert.equal(store.getSnapshot().picker.status, 'pickFailed');
+  const stale = store.browse(editor.id);
+  store.dismissPicker(editor.id);
+  store.updateEditor(editor.id, () => ({ exe: 'C:/Manual.exe' }));
+  choose('C:/Stale.exe');
+  await stale;
+  assert.equal(store.getSnapshot().draft.customEditors[0].exe, 'C:/Manual.exe');
+  const select = store.browse(editor.id);
+  choose('C:/Selected.exe');
+  await select;
+  await plugin.tick();
+  assert.equal(plugin.puts()[0].customEditors[0].exe, 'C:/Selected.exe');
 });
 
 test('publishes a generic action and posts the captured reference', async () => {
@@ -120,7 +261,6 @@ function click(overrides = {}) {
 
 const address = 'dsh-resource://file/session/viewed/Assets/My%20File.cs';
 const options = { params: { line: 42 } };
-const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('ordinary chat click posts the session address and restores the original method on unload', async () => {
   const plugin = activate();

@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-editor-opener",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,7 +9,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "editors.js", "client.js", "cordis.patch.yml", "locale/*.json", "README.md", "icon.svg"],
+  "files": ["index.js", "editors.js", "picker.js", "client.js", "cordis.patch.yml", "locale/*.json", "README.md", "icon.svg"],
   "scripts": { "test": "node --test" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

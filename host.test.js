@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { makeOpenHandler, makeSettingsHandler } from './index.js';
+import { makeOpenHandler, makePickerHandler, makeSettingsHandler } from './index.js';
 
 const ownerConnection = { admit: () => ({ peer: { principal: { kind: 'owner' } } }) };
 
@@ -68,4 +68,31 @@ test('settings route requires the owner and persists validated rules', async () 
   const denied = makeSettingsHandler({ connection: restricted }, read, save, discover);
   assert.deepEqual(await post(denied, { rules: [], customEditors: [] }, 'PUT'), [403, { code: 'unauthorized' }]);
   assert.deepEqual(settings.rules, [rule]);
+});
+
+test('only opens the picker for owners and rejects a concurrent dialog', async () => {
+  const restricted = { connection: { admit: () => ({ peer: { principal: { kind: 'viewer' } } }) } };
+  const denied = makePickerHandler(restricted, () => assert.fail('Opened picker for viewer'));
+  assert.deepEqual(await post(denied, {}), [403, { code: 'unauthorized' }]);
+
+  let close;
+  let started;
+  const opening = new Promise(resolve => { started = resolve; });
+  const selection = new Promise(resolve => { close = resolve; });
+  const picker = makePickerHandler({ connection: ownerConnection }, () => { started(); return selection; });
+  assert.deepEqual(await post(picker, { path: 'ignored.exe' }), [400, { code: 'invalid-picker-request' }]);
+  const first = post(picker, {});
+  await opening;
+  assert.deepEqual(await post(picker, {}), [409, { code: 'picker-busy' }]);
+  close(null);
+  assert.deepEqual(await first, [200, { path: null }]);
+  assert.deepEqual(await post(picker, {}), [200, { path: null }]);
+});
+
+test('returns the selected full executable path and reports picker failures', async () => {
+  const ctx = { connection: ownerConnection };
+  const path = 'C:\\Program Files\\Editor\\Editor.exe';
+  assert.deepEqual(await post(makePickerHandler(ctx, async () => path), {}), [200, { path }]);
+  const failing = makePickerHandler(ctx, async () => { throw new Error('No desktop'); });
+  assert.deepEqual(await post(failing, {}), [502, { code: 'picker-failed' }]);
 });
