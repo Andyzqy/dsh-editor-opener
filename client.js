@@ -94,7 +94,7 @@ window.__ModuleLoader__.load({
       if (!element?.closest?.('[data-chat-flow]')) return;
       const session = element.closest('[data-conversation-session]')?.getAttribute('data-conversation-session');
       if (!session || typeof address !== 'string' || !address.startsWith(sessionFilePrefix)) return;
-      const parts = address.slice(sessionFilePrefix.length).split('/');
+      const parts = address.slice(sessionFilePrefix.length).split(/[?#]/, 1)[0].split('/');
       try {
         const sessionId = decodeURIComponent(parts.shift());
         const path = parts.map(decodeURIComponent).join('/');
@@ -211,8 +211,9 @@ window.__ModuleLoader__.load({
         ...draft.customEditors.map(({ id, exe, label }) => {
           const previous = accepted.customEditors.find(editor => editor.id === id);
           const detected = draft.editors.find(editor => editor.id === id);
-          const status = previous?.exe !== exe && exe.trim() ? 'pendingDetection' : detected?.available ? 'available' : 'notDetected';
-          return { id, label: label.trim() || t('customEditor'), status: previous ? status : 'pendingDetection' };
+          const changedPath = previous?.exe !== exe;
+          const status = changedPath ? 'pendingDetection' : detected?.available ? 'available' : 'notDetected';
+          return { id, label: label.trim() || t('customEditor'), status };
         }),
       ];
       const choices = [{ id: 'preview', label: t('preview') }, ...availability];
@@ -273,7 +274,8 @@ window.__ModuleLoader__.load({
               h('code', null, '{file}'), ' · ', h('code', null, '{workspace}'), ' · ', h('code', null, '{line}'), t('argsHelpAfter')),
             customEditors,
             button('addEditor', () => {
-              const id = `custom-${globalThis.crypto.randomUUID()}`;
+              const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+              const id = `custom-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
               edit('customEditors', list => [...list, { id, label: '', exe: '', args: ['{file}'] }]);
             })),
           h('button', { type: 'submit', className: 'eo-save', disabled: saving || draft === accepted }, t('save')),
@@ -370,7 +372,9 @@ window.__ModuleLoader__.load({
                 } catch {
                   // Both HTTP and transport failures fall back to the built-in preview.
                 }
-                const address = sessionFilePrefix + [sessionId, ...path.replaceAll('\\', '/').split('/')].map(encodeURIComponent).join('/');
+                const normalizedPath = path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+                const segments = [sessionId, ...normalizedPath.split('/')];
+                const address = sessionFilePrefix + segments.map(segment => encodeURIComponent(segment).replace(/%3A/gi, ':')).join('/');
                 await ctx.sidebarRight.openResourceIn(sessionId, address, { paneId, params: { line } });
                 const message = code === 'outside-workspace' ? 'outside'
                   : code === 'workspace-unavailable' || code === 'file-unavailable' ? 'unavailable' : 'failure';
