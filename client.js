@@ -56,6 +56,10 @@ window.__ModuleLoader__.load({
       .editor-opener-settings { display: grid; gap: 16px; width: 100%; padding-block: 12px; }
       .editor-opener-settings :is(h2, p, ul) { margin: 0; }
       .editor-opener-settings h2 { font-size: 14px; line-height: 20px; font-weight: 600; }
+      .editor-opener-settings .eo-editor-list > summary { cursor: pointer; }
+      .editor-opener-settings .eo-editor-list > summary h2 { display: inline; }
+      .editor-opener-settings .eo-editor-list > ul { margin-block-start: 6px; }
+      .editor-opener-settings :is(.eo-settings-notice, .eo-editor-message, label, legend) { font-size: 12px; line-height: 18px; }
       .editor-opener-settings .eo-help { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
       .editor-opener-settings :is(form, section, fieldset, label) { display: grid; gap: 8px; min-width: 0; }
       .editor-opener-settings form { gap: 16px; }
@@ -64,7 +68,7 @@ window.__ModuleLoader__.load({
       .editor-opener-settings legend { padding: 0 4px; }
       .editor-opener-settings ul { padding: 0; list-style: none; }
       .editor-opener-settings li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding-block: 4px; }
-      .editor-opener-settings :is(input, select, button) { color: inherit; font: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; min-height: 32px; padding: 4px 8px; }
+      .editor-opener-settings :is(input, select, button) { color: inherit; font: inherit; font-size: 12px; line-height: 18px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; min-height: 32px; padding: 4px 8px; }
       .editor-opener-settings :is(input, select) { box-sizing: border-box; background: transparent; width: 100%; }
       .editor-opener-settings select option { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); }
       .editor-opener-settings button { justify-self: start; background: transparent; cursor: pointer; }
@@ -359,7 +363,7 @@ window.__ModuleLoader__.load({
       const input = (label, value, onChange, props = {}) => h('label', null, t(label), h('input', {
         type: 'text', value, onChange: event => onChange(event.target.value), ...props,
       }));
-      const notice = h('div', null,
+      const notice = h('div', { className: 'eo-settings-notice' },
         h('div', { role: 'status' }, status && !status.endsWith('Failed') && t(status), invalid && h('p', null, t('invalid')),
           picker?.status === 'picking' && picker.id === null && h('p', null, t('picking'))),
         status?.endsWith('Failed') && h('div', null,
@@ -436,7 +440,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'editor-opener-settings' }, style,
         notice,
         h('form', { onSubmit: event => event.preventDefault(), 'aria-label': t('title') },
-          h('div', null, h('h2', null, t('detected')), h('ul', null, availability.map(({ id, label, status, exe }) => {
+          h('details', { className: 'eo-editor-list' }, h('summary', null, h('h2', null, t('detected'))), h('ul', null, availability.map(({ id, label, status, exe }) => {
             const builtin = builtins.some(editor => editor.id === id);
             const override = draft.overrides[id];
             const typed = override?.trim() ?? '';
