@@ -97,8 +97,12 @@ test('finds Windows editors in install folders, PATH, Rider Toolbox and App Path
       return { stdout: '\r\nHKEY_CURRENT_USER\\Software\\...\r\n    (Default)    REG_EXPAND_SZ    "%SystemDrive%\\Registered\\notepad++.exe"\r\n' };
     },
   });
-  assert.deepEqual(editors.map(({ id, available: found }) => [id, found]), [...available.keys()].map(id => [id, true]));
-  assert.deepEqual(editors.map(({ id, exe }) => [id, exe]), [...available]);
+  assert.deepEqual(editors.filter(({ id }) => id !== 'windows-cmd').map(({ id, available: found }) => [id, found]), [...available.keys()].map(id => [id, true]));
+  assert.deepEqual(editors.filter(({ id }) => id !== 'windows-cmd').map(({ id, exe }) => [id, exe]), [...available]);
+  assert.deepEqual(editors.find(({ id }) => id === 'windows-cmd'), {
+    id: 'windows-cmd', label: 'Windows Command Prompt (batch files)', available: false,
+    exe: 'C:\\Windows\\System32\\cmd.exe',
+  });
   assert(lookups.every(key => key.includes('\\App Paths\\notepad++.exe')));
 });
 
@@ -118,12 +122,27 @@ test('manual paths take precedence and clearing the override restores detection'
   assert.throws(() => normalizeSettings({ overrides: { unknown: manual } }), TypeError);
 });
 
+test('launches a .bat target through the selected cmd.exe without nesting cmd.exe', async () => {
+  const calls = [];
+  const cmd = { id: 'windows-cmd', available: true, exe: 'C:\\Windows\\System32\\cmd.exe' };
+  const options = { env: { SystemRoot: 'C:\\Windows' }, spawnProcess: fakeSpawn(calls) };
+  const script = 'D:\\Repo\\Build Simulator.bat';
+  await launchEditor(cmd, workspace, script, undefined, options);
+  await launchEditor({ ...cmd, id: 'custom-cmd', custom: true, args: [] }, workspace, script, undefined, options);
+  assert.deepEqual(calls[1].args, calls[0].args);
+  await assert.rejects(launchEditor(cmd, workspace, 'D:\\Repo\\notes.txt', undefined, options), /requires a .bat or .cmd/);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].exe, cmd.exe);
+  assert.deepEqual(calls[0].args.slice(0, 4), ['/d', '/v:off', '/s', '/c']);
+  assert.equal(calls[0].args[4], '""D:\\Repo\\Build Simulator.bat""');
+});
+
 test('requires a Trae CLI script and reports missing editors', async () => {
   const editors = await discoverEditors([custom], {
     platform: 'win32', env: {}, fileExists: async name => name === 'D:\\Trae CN\\Trae CN.exe',
     readDirectory: async () => [], run: async () => ({ stdout: '' }),
   });
-  assert.equal(editors.length, 8);
+  assert.equal(editors.length, 9);
   assert(editors.every(editor => !editor.available));
   assert((await discoverEditors([custom], { platform: 'linux' })).every(editor => !editor.available));
 });
@@ -174,14 +193,15 @@ test('preserves the Trae CN Electron CLI entry point and flags', async () => {
 test('launches batch files through the absolute cmd.exe without shell interpretation', async () => {
   const calls = [];
   const env = { SystemRoot: 'C:\\Windows', KEEP: '1' };
-  const batch = { id: 'cmd', label: 'Command wrapper', exe: 'D:\\Wrappers\\open-file.cmd', args: ['--goto', '{workspace}', '{file}:{line}'], custom: true, available: true };
+  const batch = { id: 'windows-cmd', label: 'Command wrapper', exe: 'D:\\Wrappers\\open-file.cmd', args: ['--goto', '{workspace}', '{file}:{line}'], custom: true, available: true };
   const options = { env, spawnProcess: fakeSpawn(calls) };
   await launchEditor(batch, workspace, file, 25, options);
   assert.equal(calls[0].exe, 'C:\\Windows\\System32\\cmd.exe');
-  assert.deepEqual(calls[0].args.slice(0, 3), ['/d', '/s', '/c']);
-  assert.equal(calls[0].args[3].split(' ')[0], '"D:\\Wrappers\\open-file.cmd"');
-  assert(calls[0].args[3].includes('"--goto" "D:\\A Workspace"'));
-  assert(calls[0].args[3].includes('"D:\\A Workspace\\Demo & {workspace}.cs:25"'));
+  assert.deepEqual(calls[0].args.slice(0, 4), ['/d', '/v:off', '/s', '/c']);
+  assert.equal(calls[0].args[4].split(' ')[0], '""D:\\Wrappers\\open-file.cmd"');
+  assert.equal(calls[0].options.windowsVerbatimArguments, true);
+  assert(calls[0].args[4].includes('"--goto" "D:\\A Workspace"'));
+  assert(calls[0].args[4].includes('"D:\\A Workspace\\Demo & {workspace}.cs:25"'));
   assert.deepEqual(calls[0].options.env, { SystemRoot: 'C:\\Windows', KEEP: '1' });
   await assert.rejects(launchEditor({ ...batch, exe: 'D:\\bad%PATH%.cmd' }, workspace, file, 25, options), /percent signs/);
   await assert.rejects(launchEditor({ ...batch, exe: 'D:\\bad.cmd', args: ['%PATH%'] }, workspace, file, 25, options), /percent signs/);

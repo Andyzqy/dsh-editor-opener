@@ -280,6 +280,15 @@ function click(overrides = {}) {
 const address = 'dsh-resource://file/session/viewed/Assets/My%20File.cs';
 const options = { params: { line: 42 } };
 
+test('ordinary chat click routes a .bat link without a line number', async () => {
+  const plugin = activate({ getRules: async () => [{ extensions: '.bat', editor: 'windows-cmd' }] });
+  plugin.window.event = click();
+  plugin.sidebarRight.openResource('dsh-resource://file/session/viewed/Build%20Simulator.bat');
+  await settle();
+  assert.deepEqual(plugin.launches(), [{ sessionId: 'viewed', path: 'Build Simulator.bat' }]);
+  assert.deepEqual(plugin.previews, []);
+});
+
 test('ordinary chat click posts the session address and restores the original method on unload', async () => {
   const plugin = activate();
   plugin.window.event = click();

@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
         rules: 'File rules', matchHelp: 'Separate file names or extensions with spaces, commas, or semicolons. The first matching rule wins. Use * to match any file.',
         rule: 'File rule', noRules: 'No file rules. File references will open in the built-in preview.',
         patterns: 'File names or extensions', editor: 'Editor', selectEditor: 'Select an editor',
-        preview: 'Built-in preview', unknownEditor: 'Unknown editor', addRule: 'Add rule', removeRule: 'Remove rule',
+        preview: 'Built-in preview', unknownEditor: 'Unknown editor', commandPrompt: 'Windows Command Prompt (batch files)', addRule: 'Add rule', removeRule: 'Remove rule',
         moveUp: 'Move up', moveDown: 'Move down', custom: 'Custom editors', customEditor: 'Custom editor',
         addEditor: 'Add custom editor', removeEditor: 'Remove custom editor',
         name: 'Display name', exe: 'Full path to an .exe, .bat, or .cmd', args: 'Arguments', argument: 'Argument',
@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({
         rules: '文件规则', matchHelp: '用空格、逗号或分号分隔文件名或扩展名。按顺序使用第一条匹配的规则。使用 * 可匹配任意文件。',
         rule: '文件规则', noRules: '未配置文件规则。文件引用将在内置预览中打开。',
         patterns: '文件名或扩展名', editor: '编辑器', selectEditor: '选择编辑器',
-        preview: '内置预览', unknownEditor: '未知编辑器', addRule: '添加规则', removeRule: '移除规则',
+        preview: '内置预览', unknownEditor: '未知编辑器', commandPrompt: 'Windows 命令提示符（批处理文件）', addRule: '添加规则', removeRule: '移除规则',
         moveUp: '上移', moveDown: '下移', custom: '自定义编辑器', customEditor: '自定义编辑器',
         addEditor: '添加自定义编辑器', removeEditor: '移除自定义编辑器',
         name: '显示名称', exe: '.exe、.bat 或 .cmd 文件的完整路径', args: '参数', argument: '参数',
@@ -377,7 +377,7 @@ window.__ModuleLoader__.load({
       const acceptedCustomIds = new Set(accepted.customEditors.map(editor => editor.id));
       const builtins = accepted.editors.filter(editor => editor.id !== 'preview' && !acceptedCustomIds.has(editor.id) && !customIds.has(editor.id));
       const availability = [
-        ...builtins.map(editor => ({ ...editor, status: editor.available ? 'available' : 'notDetected' })),
+        ...builtins.map(editor => ({ ...editor, label: editor.id === 'windows-cmd' ? t('commandPrompt') : editor.label, status: editor.available ? 'available' : 'notDetected' })),
         ...draft.customEditors.map(({ id, exe, label }) => {
           const previous = accepted.customEditors.find(editor => editor.id === id);
           const detected = accepted.editors.find(editor => editor.id === id);

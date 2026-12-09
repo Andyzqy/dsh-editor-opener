@@ -15,6 +15,7 @@ const builtins = [
   { id: 'rider', label: 'JetBrains Rider', names: ['rider64.exe', 'rider.exe'], folders: [] },
   { id: 'sublime-text', label: 'Sublime Text', names: ['subl.exe', 'sublime_text.exe'], folders: ['Sublime Text', 'Sublime Text 3'] },
   { id: 'notepad-plus-plus', label: 'Notepad++', names: ['notepad++.exe'], folders: ['Notepad++'] },
+  { id: 'windows-cmd', label: 'Windows Command Prompt (batch files)', names: ['cmd.exe'], folders: [] },
 ];
 const reservedIds = new Set(['preview', ...builtins.map(({ id }) => id)]);
 
@@ -49,6 +50,23 @@ function quoteBatchArgument(value) {
     throw new TypeError('Batch file paths and arguments cannot contain quotes, percent signs, or line breaks.');
   }
   return `"${value}"`;
+}
+
+function quoteBatchCommand(args) {
+  // /S /C strips only the outer pair; retain the inner quoting for cmd paths and arguments.
+  return `"${args.map(quoteBatchArgument).join(' ')}"`;
+}
+
+function isCmdExecutable(value) {
+  return path.basename(value).toLowerCase() === 'cmd.exe';
+}
+
+function spawnDetached(spawnProcess, executable, args, options) {
+  return new Promise((resolve, reject) => {
+    const child = spawnProcess(executable, args, { ...options, detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
 }
 
 function extensionTokens(extensions) {
@@ -200,6 +218,11 @@ export async function discoverEditors(customEditors = [], {
 
   const detected = await Promise.all(builtins.map(async ({ id, label, names, folders, fallback }) => {
     const override = overrides[id];
+    if (id === 'windows-cmd') {
+      const root = absolutePath(getEnv(env, 'SystemRoot') ?? 'C:\\Windows', env);
+      const exe = override ?? (root && path.join(root, 'System32', 'cmd.exe'));
+      return { id, label, available: !!exe && isCmdExecutable(exe) && await fileExists(exe), exe };
+    }
     if (override) {
       const available = await fileExists(override) && (id !== 'trae-cn' || await fileExists(path.join(path.dirname(override), ...traeCli)));
       return { id, label, available, exe: override };
@@ -250,6 +273,12 @@ export async function launchEditor(editor, workspace, file, line, {
   // Do not pass DSH's Electron or VS Code CLI overrides to another app.
   const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
     !/^(ELECTRON_RUN_AS_NODE|VSCODE_DEV|VSCODE_IPC_HOOK_CLI)$/i.test(name)));
+  const batchOptions = { cwd: workspace, env: childEnv, shell: false, windowsHide: false, windowsVerbatimArguments: true };
+  if ((editor.id === 'windows-cmd' && !editor.custom)
+      || (editor.custom && isCmdExecutable(editor.exe) && !editor.args?.length)) {
+    if (!isBatchFile(file)) throw new TypeError('Command Prompt requires a .bat or .cmd target.');
+    return spawnDetached(spawnProcess, editor.exe, ['/d', '/v:off', '/s', '/c', quoteBatchCommand([file])], batchOptions);
+  }
   if (isBatchFile(editor.exe)) {
     const systemRoot = absolutePath(getEnv(env, 'SystemRoot') ?? 'C:\\Windows', env);
     if (!systemRoot) throw new Error('Windows SystemRoot is unavailable.');
@@ -257,13 +286,7 @@ export async function launchEditor(editor, workspace, file, line, {
     const batchArgs = editor.custom
       ? (editor.args?.length ? editor.args : ['{file}']).map(arg => arg.replace(/\{(file|workspace|line)\}/g, (_, key) => ({ file, workspace, line: String(line ?? 1) })[key]))
       : [file];
-    const args = ['/d', '/s', '/c', `${quoteBatchArgument(editor.exe)} ${batchArgs.map(quoteBatchArgument).join(' ')}`];
-    await new Promise((resolve, reject) => {
-      const child = spawnProcess(shell, args, { cwd: workspace, env: childEnv, shell: false, windowsHide: true, detached: true, stdio: 'ignore' });
-      child.once('error', reject);
-      child.once('spawn', () => { child.unref(); resolve(); });
-    });
-    return;
+    return spawnDetached(spawnProcess, shell, ['/d', '/v:off', '/s', '/c', quoteBatchCommand([editor.exe, ...batchArgs])], batchOptions);
   }
   const options = { cwd: path.dirname(editor.exe), env: childEnv, shell: false, windowsHide: true };
   let args;
@@ -299,12 +322,5 @@ export async function launchEditor(editor, workspace, file, line, {
     }
   }
 
-  await new Promise((resolve, reject) => {
-    const child = spawnProcess(editor.exe, args, { ...options, detached: true, stdio: 'ignore' });
-    child.once('error', reject);
-    child.once('spawn', () => {
-      child.unref();
-      resolve();
-    });
-  });
+  return spawnDetached(spawnProcess, editor.exe, args, options);
 }
