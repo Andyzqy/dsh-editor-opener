@@ -23,7 +23,7 @@ test('launches the absolute Windows PowerShell executable with a fixed bounded S
       assert.equal(args.length, 6);
       const script = Buffer.from(args[5], 'base64').toString('utf16le');
       assert.match(script, /System\.Windows\.Forms\.OpenFileDialog/);
-      assert.match(script, /Executable files \(\*\.exe\)\|\*\.exe/);
+      assert.match(script, /Programs and scripts \(\*\.exe;\*\.bat;\*\.cmd\)\|\*\.exe;\*\.bat;\*\.cmd/);
       assert.match(script, /CheckFileExists = \$true/);
       assert.match(script, /Multiselect = \$false/);
       assert.match(script, /ShowDialog\(\)/);
@@ -43,8 +43,11 @@ test('resolves cancellation to null', async () => {
 
 test('rejects malformed results and paths that cannot be selected as executables', async () => {
   for (const value of [false, 42, {}, '', 'editor.exe', '\\root\\editor.exe', 'C:editor.exe',
-    'C:\\editor.cmd', 'C:\\editor.exe\\', 'C:\\editor.exe\0', 'C:\\editor.exe\n']) {
-    await assert.rejects(pickExecutable(reply(value)), /absolute \.exe path/);
+    'C:\\editor.com', 'C:\\editor.exe\\', 'C:\\editor.exe\0', 'C:\\editor.exe\n']) {
+    await assert.rejects(pickExecutable(reply(value)), /absolute \.exe, \.bat, or \.cmd path/);
+  }
+  for (const selected of ['C:\\Wrappers\\build.bat', 'D:\\Scripts\\open.cmd']) {
+    assert.equal(await pickExecutable(reply(selected)), selected);
   }
   for (const stdout of ['', 'unexpected output', 'null\nnull']) {
     await assert.rejects(pickExecutable({ ...host, run: async () => ({ stdout }) }), SyntaxError);

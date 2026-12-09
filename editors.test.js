@@ -30,7 +30,7 @@ test('rejects malformed settings, executable paths, argument arrays and duplicat
   for (const input of [null, [], { rules: 'cs' }, { rules: [{ extensions: '.', editor: [] }] }, { rules: Array(1) }]) {
     assert.throws(() => normalizeSettings(input), TypeError);
   }
-  for (const exe of ['editor.exe', 'D:editor.exe', '\\folder\\editor.exe', 'D:\\editor.cmd', 'D:\\editor.exe\0']) {
+  for (const exe of ['editor.exe', 'D:editor.exe', '\\folder\\editor.exe', 'D:\\editor.com', 'D:\\editor.exe\0']) {
     assert.throws(() => normalizeSettings({ customEditors: [{ ...custom, exe }] }), TypeError);
   }
   for (const args of ['--goto', ['{file}', 1], Array(1), ['hello\0']]) {
@@ -169,6 +169,22 @@ test('preserves the Trae CN Electron CLI entry point and flags', async () => {
   assert.deepEqual(runCalls, [[exe, ['D:\\Trae CN\\resources\\app\\out\\cli.js', '--goto', workspace, `${file}:42:1`], {
     cwd: workspace, env: { ELECTRON_RUN_AS_NODE: '1' }, shell: false, windowsHide: true, timeout: 10000,
   }]]);
+});
+
+test('launches batch files through the absolute cmd.exe without shell interpretation', async () => {
+  const calls = [];
+  const env = { SystemRoot: 'C:\\Windows', KEEP: '1' };
+  const batch = { id: 'cmd', label: 'Command wrapper', exe: 'D:\\Wrappers\\open-file.cmd', args: ['--goto', '{workspace}', '{file}:{line}'], custom: true, available: true };
+  const options = { env, spawnProcess: fakeSpawn(calls) };
+  await launchEditor(batch, workspace, file, 25, options);
+  assert.equal(calls[0].exe, 'C:\\Windows\\System32\\cmd.exe');
+  assert.deepEqual(calls[0].args.slice(0, 3), ['/d', '/s', '/c']);
+  assert.equal(calls[0].args[3].split(' ')[0], '"D:\\Wrappers\\open-file.cmd"');
+  assert(calls[0].args[3].includes('"--goto" "D:\\A Workspace"'));
+  assert(calls[0].args[3].includes('"D:\\A Workspace\\Demo & {workspace}.cs:25"'));
+  assert.deepEqual(calls[0].options.env, { SystemRoot: 'C:\\Windows', KEEP: '1' });
+  await assert.rejects(launchEditor({ ...batch, exe: 'D:\\bad%PATH%.cmd' }, workspace, file, 25, options), /percent signs/);
+  await assert.rejects(launchEditor({ ...batch, exe: 'D:\\bad.cmd', args: ['%PATH%'] }, workspace, file, 25, options), /percent signs/);
 });
 
 test('expands custom args once and surfaces launch errors', async () => {

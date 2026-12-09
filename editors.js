@@ -36,7 +36,19 @@ function fullyQualified(value) {
 }
 
 function executablePath(value) {
-  return typeof value === 'string' && fullyQualified(value) && !/[\0\r\n"<>|]/.test(value) && /\.exe$/i.test(value);
+  return typeof value === 'string' && fullyQualified(value) && !/[\0\r\n"<>|]/.test(value)
+    && /\.(?:exe|bat|cmd)$/i.test(value);
+}
+
+function isBatchFile(value) {
+  return /\.(?:bat|cmd)$/i.test(value);
+}
+
+function quoteBatchArgument(value) {
+  if (typeof value !== 'string' || /[\0\r\n"%]/.test(value)) {
+    throw new TypeError('Batch file paths and arguments cannot contain quotes, percent signs, or line breaks.');
+  }
+  return `"${value}"`;
 }
 
 function extensionTokens(extensions) {
@@ -230,7 +242,7 @@ export async function launchEditor(editor, workspace, file, line, {
   if (line !== undefined && (!Number.isSafeInteger(line) || line < 1 || line > 2147483647)) {
     throw new TypeError('Invalid line number');
   }
-  if (![workspace, file].every(value => typeof value === 'string' && fullyQualified(value) && !value.includes('\0'))) {
+  if (![workspace, file].every(value => typeof value === 'string' && fullyQualified(value) && !/[\0\r\n"<>|]/.test(value))) {
     throw new TypeError('Expected absolute workspace and file paths');
   }
 
@@ -238,6 +250,21 @@ export async function launchEditor(editor, workspace, file, line, {
   // Do not pass DSH's Electron or VS Code CLI overrides to another app.
   const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
     !/^(ELECTRON_RUN_AS_NODE|VSCODE_DEV|VSCODE_IPC_HOOK_CLI)$/i.test(name)));
+  if (isBatchFile(editor.exe)) {
+    const systemRoot = absolutePath(getEnv(env, 'SystemRoot') ?? 'C:\\Windows', env);
+    if (!systemRoot) throw new Error('Windows SystemRoot is unavailable.');
+    const shell = path.join(systemRoot, 'System32', 'cmd.exe');
+    const batchArgs = editor.custom
+      ? (editor.args?.length ? editor.args : ['{file}']).map(arg => arg.replace(/\{(file|workspace|line)\}/g, (_, key) => ({ file, workspace, line: String(line ?? 1) })[key]))
+      : [file];
+    const args = ['/d', '/s', '/c', `${quoteBatchArgument(editor.exe)} ${batchArgs.map(quoteBatchArgument).join(' ')}`];
+    await new Promise((resolve, reject) => {
+      const child = spawnProcess(shell, args, { cwd: workspace, env: childEnv, shell: false, windowsHide: true, detached: true, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('spawn', () => { child.unref(); resolve(); });
+    });
+    return;
+  }
   const options = { cwd: path.dirname(editor.exe), env: childEnv, shell: false, windowsHide: true };
   let args;
   if (editor.custom) {

@@ -12,7 +12,7 @@ Add-Type -AssemblyName System.Windows.Forms
 $dialog = [System.Windows.Forms.OpenFileDialog]::new()
 try {
   $dialog.Title = 'Choose an editor executable'
-  $dialog.Filter = 'Executable files (*.exe)|*.exe'
+  $dialog.Filter = 'Programs and scripts (*.exe;*.bat;*.cmd)|*.exe;*.bat;*.cmd|Applications (*.exe)|*.exe|Batch scripts (*.bat;*.cmd)|*.bat;*.cmd'
   $dialog.DefaultExt = 'exe'
   $dialog.CheckFileExists = $true
   $dialog.CheckPathExists = $true
@@ -53,8 +53,8 @@ export async function pickExecutable({
   if (selected === null) return null;
   // The filter guides selection, but the dialog can accept a filename typed by hand.
   if (typeof selected !== 'string' || (!drivePath.test(selected) && !uncFile.test(selected))
-      || /[\x00-\x1f"<>|]/.test(selected) || !/\.exe$/i.test(selected)) {
-    throw new Error('The executable picker did not return an absolute .exe path.');
+      || /[\x00-\x1f"<>|]/.test(selected) || ! /\.(?:exe|bat|cmd)$/i.test(selected)) {
+    throw new Error('The executable picker did not return an absolute .exe, .bat, or .cmd path.');
   }
   return selected;
 }

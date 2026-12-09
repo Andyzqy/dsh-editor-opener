@@ -17,7 +17,7 @@ window.__ModuleLoader__.load({
         preview: 'Built-in preview', unknownEditor: 'Unknown editor', addRule: 'Add rule', removeRule: 'Remove rule',
         moveUp: 'Move up', moveDown: 'Move down', custom: 'Custom editors', customEditor: 'Custom editor',
         addEditor: 'Add custom editor', removeEditor: 'Remove custom editor',
-        name: 'Display name', exe: 'Full path to the .exe', args: 'Arguments', argument: 'Argument',
+        name: 'Display name', exe: 'Full path to an .exe, .bat, or .cmd', args: 'Arguments', argument: 'Argument',
         argsHelpBefore: 'Each field is passed as one argument. You can use ', argsHelpAfter: '.',
         removeArg: 'Remove argument', addArg: 'Add argument',
         editorUsed: 'Change or remove rules that use this editor before removing it.',
@@ -25,7 +25,7 @@ window.__ModuleLoader__.load({
         invalid: 'Incomplete or invalid rows stay as drafts until you reload or close this page. Check the rule patterns, editor choices, and .exe paths.',
         saveFailed: 'Could not save editor settings. Check the paths and rules, then try again.',
         resetPath: 'Use automatic detection',
-        invalidPath: 'Enter a full Windows path ending in .exe.',
+        invalidPath: 'Enter a full Windows path ending in .exe, .bat, or .cmd.',
         browse: 'Browse…', picking: 'Choosing an executable…', pickFailed: 'Could not open the executable picker. Try again or enter the path.',
       },
       zh: {
@@ -40,7 +40,7 @@ window.__ModuleLoader__.load({
         preview: '内置预览', unknownEditor: '未知编辑器', addRule: '添加规则', removeRule: '移除规则',
         moveUp: '上移', moveDown: '下移', custom: '自定义编辑器', customEditor: '自定义编辑器',
         addEditor: '添加自定义编辑器', removeEditor: '移除自定义编辑器',
-        name: '显示名称', exe: '.exe 文件的完整路径', args: '参数', argument: '参数',
+        name: '显示名称', exe: '.exe、.bat 或 .cmd 文件的完整路径', args: '参数', argument: '参数',
         argsHelpBefore: '每个字段作为一个参数传入。可使用 ', argsHelpAfter: '。',
         removeArg: '移除参数', addArg: '添加参数',
         editorUsed: '移除此编辑器前，请先修改或移除使用它的规则。',
@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
         invalid: '不完整或无效的条目将保留为草稿，重新加载或关闭页面后会丢失。请检查匹配规则、编辑器和 .exe 路径。',
         saveFailed: '无法保存编辑器设置。请检查路径和规则后重试。',
         resetPath: '恢复自动检测',
-        invalidPath: '请输入以 .exe 结尾的 Windows 完整路径。',
+        invalidPath: '请输入以 .exe、.bat 或 .cmd 结尾的 Windows 完整路径。',
         browse: '浏览…', picking: '正在选择可执行文件…', pickFailed: '无法打开可执行文件选择器。请重试或手动输入路径。',
       },
     };
@@ -150,7 +150,7 @@ window.__ModuleLoader__.load({
     // Match the host's executable syntax check. Only the host can check file availability.
     function executablePath(path) {
       return typeof path === 'string' && (/^[a-z]:[\\/]/i.test(path) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]/.test(path))
-        && !/[\0\r\n"<>|]/.test(path) && /\.exe$/i.test(path);
+        && !/[\0\r\n"<>|%]/.test(path) && /\.(?:exe|bat|cmd)$/i.test(path);
     }
 
     async function pickExecutable() {
