@@ -45,6 +45,14 @@ test('rejects malformed settings, executable paths, argument arrays and duplicat
   ]);
 });
 
+test('routes multiple extensions and file names in one rule to the same app', () => {
+  const rules = [{ extensions: '.cs, .csproj; Dockerfile *.shader', editor: 'visual-studio' }];
+  for (const file of ['Main.cs', 'Game.csproj', 'Dockerfile', 'Assets/Water.shader']) {
+    assert.equal(pickEditor(rules, file), 'visual-studio');
+  }
+  assert.equal(pickEditor(rules, 'README.md'), undefined);
+});
+
 test('matches the first rule by case-insensitive extension, compound suffix or basename', () => {
   const rules = [
     { extensions: ' .CS; *.test.ts, Dockerfile .gitignore ', editor: 'trae-cn' },
