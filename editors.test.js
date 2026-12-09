@@ -62,6 +62,7 @@ test('matches the first rule by case-insensitive extension, compound suffix or b
 
 test('finds Windows editors in install folders, PATH, Rider Toolbox and App Paths', async () => {
   const available = new Map([
+    ['default-browser', 'C:\\Program Files\\Browser\\browser.exe'],
     ['trae-cn', 'D:\\Trae CN\\Trae CN.exe'],
     ['vscode', 'F:\\VS Code\\Code.exe'],
     ['visual-studio', 'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe'],
@@ -93,17 +94,22 @@ test('finds Windows editors in install folders, PATH, Rider Toolbox and App Path
       lookups.push(args[1]);
       assert.equal(exe, 'C:\\Windows\\System32\\reg.exe');
       assert.equal(options.shell, false);
+      if (args[1].includes('UserChoice')) return { stdout: 'ProgId    REG_SZ    TestBrowserHTML\r\n' };
+      if (args[1] === 'HKCR\\TestBrowserHTML\\shell\\open\\command') {
+        return { stdout: '(Default)    REG_SZ    "C:\\Program Files\\Browser\\browser.exe" --single-argument %1\r\n' };
+      }
       if (!args[1].startsWith('HKCU') || !args[1].endsWith('\\notepad++.exe')) throw new Error('no match');
       return { stdout: '\r\nHKEY_CURRENT_USER\\Software\\...\r\n    (Default)    REG_EXPAND_SZ    "%SystemDrive%\\Registered\\notepad++.exe"\r\n' };
     },
   });
   assert.deepEqual(editors.filter(({ id }) => id !== 'windows-cmd').map(({ id, available: found }) => [id, found]), [...available.keys()].map(id => [id, true]));
+  assert.equal(editors.find(({ id }) => id === 'default-browser').exe, available.get('default-browser'));
   assert.deepEqual(editors.filter(({ id }) => id !== 'windows-cmd').map(({ id, exe }) => [id, exe]), [...available]);
   assert.deepEqual(editors.find(({ id }) => id === 'windows-cmd'), {
     id: 'windows-cmd', label: 'Windows Command Prompt (batch files)', available: false,
     exe: 'C:\\Windows\\System32\\cmd.exe',
   });
-  assert(lookups.every(key => key.includes('\\App Paths\\notepad++.exe')));
+  assert(lookups.filter(key => key.includes('App Paths')).every(key => key.endsWith('notepad++.exe')));
 });
 
 test('manual paths take precedence and clearing the override restores detection', async () => {
@@ -142,7 +148,7 @@ test('requires a Trae CLI script and reports missing editors', async () => {
     platform: 'win32', env: {}, fileExists: async name => name === 'D:\\Trae CN\\Trae CN.exe',
     readDirectory: async () => [], run: async () => ({ stdout: '' }),
   });
-  assert.equal(editors.length, 9);
+  assert.equal(editors.length, 10);
   assert(editors.every(editor => !editor.available));
   assert((await discoverEditors([custom], { platform: 'linux' })).every(editor => !editor.available));
 });
@@ -218,4 +224,14 @@ test('expands custom args once and surfaces launch errors', async () => {
   await assert.rejects(launchEditor(editor, workspace, file, 1, { spawnProcess: fakeSpawn([], new Error('spawn failed')) }), /spawn failed/);
   await assert.rejects(launchEditor(editor, workspace, file, -1, options), /Invalid line/);
   await assert.rejects(launchEditor({ ...editor, exe: 'cmd.exe' }, workspace, file, undefined, options), /Editor unavailable/);
+});
+
+test('opens browser files by file URL and rejects executable targets', async () => {
+  const calls = [];
+  const browser = { id: 'default-browser', available: true, exe: 'C:/Browser/browser.exe' };
+  const options = { spawnProcess: fakeSpawn(calls), env: {} };
+  await launchEditor(browser, workspace, 'D:/A Workspace/report #1.html', 20, options);
+  assert.deepEqual(calls[0].args, ['file:///D:/A%20Workspace/report%20%231.html']);
+  await assert.rejects(launchEditor(browser, workspace, 'D:/A Workspace/run.bat', undefined, options), /Unsupported browser file type/);
+  assert.throws(() => normalizeSettings({ overrides: { 'default-browser': browser.exe } }), TypeError);
 });

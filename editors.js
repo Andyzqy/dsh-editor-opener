@@ -2,12 +2,18 @@ import { execFile, spawn } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
 import { win32 as path } from 'node:path';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
+
+const browserId = 'default-browser';
+const commandPromptId = 'windows-cmd';
+const browserFile = /\.(?:html?|xhtml|pdf|svg|txt|xml|png|jpe?g|gif|webp|avif|ico)$/i;
 
 const execute = promisify(execFile);
 const traeCli = ['resources', 'app', 'out', 'cli.js'];
 const versionOrder = new Intl.Collator('en', { numeric: true });
 
 const builtins = [
+  { id: browserId, label: 'Default browser', names: [], folders: [], fixed: true },
   { id: 'trae-cn', label: 'Trae CN', names: ['Trae CN.exe'], folders: ['Trae CN'], fallback: 'D:\\Trae CN\\Trae CN.exe' },
   { id: 'vscode', label: 'Visual Studio Code', names: ['Code.exe'], folders: ['Microsoft VS Code'] },
   { id: 'visual-studio', label: 'Visual Studio', names: ['devenv.exe'], folders: [] },
@@ -15,7 +21,7 @@ const builtins = [
   { id: 'rider', label: 'JetBrains Rider', names: ['rider64.exe', 'rider.exe'], folders: [] },
   { id: 'sublime-text', label: 'Sublime Text', names: ['subl.exe', 'sublime_text.exe'], folders: ['Sublime Text', 'Sublime Text 3'] },
   { id: 'notepad-plus-plus', label: 'Notepad++', names: ['notepad++.exe'], folders: ['Notepad++'] },
-  { id: 'windows-cmd', label: 'Windows Command Prompt (batch files)', names: ['cmd.exe'], folders: [] },
+  { id: commandPromptId, label: 'Windows Command Prompt (batch files)', names: [], folders: [] },
 ];
 const reservedIds = new Set(['preview', ...builtins.map(({ id }) => id)]);
 
@@ -79,7 +85,7 @@ export function normalizeSettings(input = defaults) {
   if (!record(overrides)) throw new TypeError('Expected editor path overrides');
   const normalizedOverrides = {};
   for (const [id, exe] of Object.entries(overrides)) {
-    if (!builtins.some(editor => editor.id === id) || !text(exe) || !executablePath(exe.trim())) {
+    if (!builtins.some(editor => editor.id === id && !editor.fixed) || !text(exe) || !executablePath(exe.trim())) {
       throw new TypeError(`Invalid executable override for ${id}. Use an absolute .exe path.`);
     }
     normalizedOverrides[id] = exe.trim();
@@ -204,6 +210,42 @@ async function visualStudioPaths(programDirs, fileExists, run) {
   return [];
 }
 
+async function defaultBrowserPath(env, run) {
+  const root = absolutePath(getEnv(env, 'SystemRoot') ?? 'C:\\Windows', env);
+  if (!root) return;
+  const reg = path.join(root, 'System32', 'reg.exe');
+  async function query(key, args) {
+    const { stdout } = await run(reg, ['query', key, ...args], { shell: false, windowsHide: true, timeout: 1500 });
+    return /^\s*[^\r\n]+?\s+REG_(?:EXPAND_)?SZ[ \t]+([^\r\n]+)$/mi.exec(stdout)?.[1]?.trim();
+  }
+  try {
+    const protocolKeys = [
+      'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice',
+      'HKCR\\https\\shell\\open\\command',
+    ];
+    let progId;
+    for (const key of protocolKeys) {
+      try {
+        progId = key.endsWith('\\command') ? key.slice(5, -'\\shell\\open\\command'.length) : await query(key, ['/v', 'ProgId']);
+        if (progId) break;
+      } catch { /* Try the next Windows protocol association source. */ }
+    }
+    if (!progId || !/^[a-z0-9_.-]+$/i.test(progId)) return;
+    const commandKeys = [`HKCR\\${progId}\\shell\\open\\command`, 'HKCR\\http\\shell\\open\\command'];
+    for (const key of [...new Set(commandKeys)]) {
+      try {
+        const command = await query(key, ['/ve']);
+        const executable = /^(?:"([^"]+\.exe)"|([^\s"]+\.exe))(?:\s|$)/i.exec(command ?? '');
+        const candidate = absolutePath(executable?.[1] ?? executable?.[2], env);
+        if (candidate && executablePath(candidate)) return candidate;
+      } catch { /* Continue to the machine's generic HTTP handler. */ }
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function discoverEditors(customEditors = [], {
   platform = process.platform, env = process.env, fileExists = isFile, readDirectory = readdir, run = execute, overrides = {},
 } = {}) {
@@ -217,6 +259,10 @@ export async function discoverEditors(customEditors = [], {
   const pathDirs = (getEnv(env, 'PATH') ?? '').split(';').map(dir => absolutePath(dir, env)).filter(Boolean);
 
   const detected = await Promise.all(builtins.map(async ({ id, label, names, folders, fallback }) => {
+    if (id === browserId) {
+      const exe = await defaultBrowserPath(env, run);
+      return { id, label, available: !!exe && await fileExists(exe), exe };
+    }
     const override = overrides[id];
     if (id === 'windows-cmd') {
       const root = absolutePath(getEnv(env, 'SystemRoot') ?? 'C:\\Windows', env);
@@ -296,6 +342,10 @@ export async function launchEditor(editor, workspace, file, line, {
     args = template.map(arg => arg.replace(/\{(file|workspace|line)\}/g, (_, key) => values[key]));
   } else {
     switch (editor.id) {
+      case browserId:
+        if (!browserFile.test(file)) throw new TypeError('Unsupported browser file type');
+        args = [pathToFileURL(file, { windows: true }).href];
+        break;
       case 'trae-cn':
         args = [path.join(path.dirname(editor.exe), ...traeCli), ...(line === undefined ? [workspace, file] : ['--goto', workspace, target])];
         childEnv.ELECTRON_RUN_AS_NODE = '1';

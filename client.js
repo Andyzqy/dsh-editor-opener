@@ -6,47 +6,47 @@ window.__ModuleLoader__.load({
     const sessionFilePrefix = 'dsh-resource://file/session/';
     const dictionaries = {
       en: {
-        title: 'Editor Opener', open: 'Open in external editor', failure: 'Could not open in the external editor',
+        title: 'External apps', open: 'Open in external app', failure: 'Could not open in the external app',
         unavailable: 'The session workspace or file is unavailable', outside: 'The file is outside the session workspace',
-        loading: 'Loading editor settings…', loadFailed: 'Could not load editor settings. Try again.', retry: 'Retry',
-        detected: 'Editor availability', available: 'Available', notDetected: 'Not detected', pendingDetection: 'Checked after saving',
-        previewHelp: 'If the selected editor is unavailable or fails to open, the file opens in the built-in preview.',
+        loading: 'Loading app settings…', loadFailed: 'Could not load app settings. Try again.', retry: 'Retry',
+        detected: 'App availability', available: 'Available', notDetected: 'Not detected', pendingDetection: 'Checked after saving',
+        previewHelp: 'If the selected app is unavailable or fails to open, the file opens in the built-in preview.',
         rules: 'File rules', matchHelp: 'Separate file names or extensions with spaces, commas, or semicolons. The first matching rule wins. Use * to match any file.',
         rule: 'File rule', noRules: 'No file rules. File references will open in the built-in preview.',
-        patterns: 'File names or extensions', editor: 'Editor', selectEditor: 'Select an editor',
-        preview: 'Built-in preview', unknownEditor: 'Unknown editor', commandPrompt: 'Windows Command Prompt (batch files)', addRule: 'Add rule', removeRule: 'Remove rule',
-        moveUp: 'Move up', moveDown: 'Move down', custom: 'Custom editors', customEditor: 'Custom editor',
-        addEditor: 'Add custom editor', removeEditor: 'Remove custom editor',
+        patterns: 'File names or extensions', editor: 'App', selectEditor: 'Select an app',
+        preview: 'Built-in preview', unknownEditor: 'Unknown app', defaultBrowser: 'Default browser', commandPrompt: 'Windows Command Prompt (batch files)', addRule: 'Add rule', removeRule: 'Remove rule',
+        moveUp: 'Move up', moveDown: 'Move down', custom: 'Custom apps', customEditor: 'Custom app',
+        addEditor: 'Add custom app', removeEditor: 'Remove custom app',
         name: 'Display name', exe: 'Full path to an .exe, .bat, or .cmd', args: 'Arguments', argument: 'Argument',
         argsHelpBefore: 'Each field is passed as one argument. You can use ', argsHelpAfter: '.',
         removeArg: 'Remove argument', addArg: 'Add argument',
-        editorUsed: 'Change or remove rules that use this editor before removing it.',
+        editorUsed: 'Change or remove rules that use this app before removing it.',
         pending: 'Changes waiting to save…', saving: 'Saving…', saved: 'Complete changes saved.',
-        invalid: 'Incomplete or invalid rows stay as drafts until you reload or close this page. Check the rule patterns, editor choices, and .exe paths.',
-        saveFailed: 'Could not save editor settings. Check the paths and rules, then try again.',
+        invalid: 'Incomplete or invalid rows stay as drafts until you reload or close this page. Check the rule patterns, app choices, and .exe paths.',
+        saveFailed: 'Could not save app settings. Check the paths and rules, then try again.',
         resetPath: 'Use automatic detection',
         invalidPath: 'Enter a full Windows path ending in .exe, .bat, or .cmd.',
         browse: 'Browse…', picking: 'Choosing an executable…', pickFailed: 'Could not open the executable picker. Try again or enter the path.',
       },
       zh: {
-        title: '外部编辑器', open: '在外部编辑器中打开', failure: '无法在外部编辑器中打开',
+        title: '外部应用', open: '在外部应用中打开', failure: '无法在外部应用中打开',
         unavailable: '无法读取会话工作区或文件', outside: '文件位于会话工作区之外',
-        loading: '正在加载编辑器设置…', loadFailed: '无法加载编辑器设置，请重试。', retry: '重试',
-        detected: '编辑器状态', available: '可用', notDetected: '未检测到', pendingDetection: '保存后检测',
-        previewHelp: '如果所选编辑器不可用或启动失败，文件将在内置预览中打开。',
+        loading: '正在加载应用设置…', loadFailed: '无法加载应用设置，请重试。', retry: '重试',
+        detected: '应用状态', available: '可用', notDetected: '未检测到', pendingDetection: '保存后检测',
+        previewHelp: '如果所选应用不可用或启动失败，文件将在内置预览中打开。',
         rules: '文件规则', matchHelp: '用空格、逗号或分号分隔文件名或扩展名。按顺序使用第一条匹配的规则。使用 * 可匹配任意文件。',
         rule: '文件规则', noRules: '未配置文件规则。文件引用将在内置预览中打开。',
-        patterns: '文件名或扩展名', editor: '编辑器', selectEditor: '选择编辑器',
-        preview: '内置预览', unknownEditor: '未知编辑器', commandPrompt: 'Windows 命令提示符（批处理文件）', addRule: '添加规则', removeRule: '移除规则',
-        moveUp: '上移', moveDown: '下移', custom: '自定义编辑器', customEditor: '自定义编辑器',
-        addEditor: '添加自定义编辑器', removeEditor: '移除自定义编辑器',
+        patterns: '文件名或扩展名', editor: '应用', selectEditor: '选择应用',
+        preview: '内置预览', unknownEditor: '未知应用', defaultBrowser: '默认浏览器', commandPrompt: 'Windows 命令提示符（批处理文件）', addRule: '添加规则', removeRule: '移除规则',
+        moveUp: '上移', moveDown: '下移', custom: '自定义应用', customEditor: '自定义应用',
+        addEditor: '添加自定义应用', removeEditor: '移除自定义应用',
         name: '显示名称', exe: '.exe、.bat 或 .cmd 文件的完整路径', args: '参数', argument: '参数',
         argsHelpBefore: '每个字段作为一个参数传入。可使用 ', argsHelpAfter: '。',
         removeArg: '移除参数', addArg: '添加参数',
-        editorUsed: '移除此编辑器前，请先修改或移除使用它的规则。',
+        editorUsed: '移除此应用前，请先修改或移除使用它的规则。',
         pending: '更改等待保存…', saving: '正在保存…', saved: '已保存完整的更改。',
-        invalid: '不完整或无效的条目将保留为草稿，重新加载或关闭页面后会丢失。请检查匹配规则、编辑器和 .exe 路径。',
-        saveFailed: '无法保存编辑器设置。请检查路径和规则后重试。',
+        invalid: '不完整或无效的条目将保留为草稿，重新加载或关闭页面后会丢失。请检查匹配规则、应用和 .exe 路径。',
+        saveFailed: '无法保存应用设置。请检查路径和规则后重试。',
         resetPath: '恢复自动检测',
         invalidPath: '请输入以 .exe、.bat 或 .cmd 结尾的 Windows 完整路径。',
         browse: '浏览…', picking: '正在选择可执行文件…', pickFailed: '无法打开可执行文件选择器。请重试或手动输入路径。',
@@ -142,7 +142,7 @@ window.__ModuleLoader__.load({
       }
       const snapshot = await response.json();
       if (!Array.isArray(snapshot?.rules) || !Array.isArray(snapshot.customEditors) || !Array.isArray(snapshot.editors)) {
-        throw new Error('Invalid editor settings response');
+        throw new Error('Invalid app settings response');
       }
       return snapshot;
     }
@@ -377,7 +377,7 @@ window.__ModuleLoader__.load({
       const acceptedCustomIds = new Set(accepted.customEditors.map(editor => editor.id));
       const builtins = accepted.editors.filter(editor => editor.id !== 'preview' && !acceptedCustomIds.has(editor.id) && !customIds.has(editor.id));
       const availability = [
-        ...builtins.map(editor => ({ ...editor, label: editor.id === 'windows-cmd' ? t('commandPrompt') : editor.label, status: editor.available ? 'available' : 'notDetected' })),
+        ...builtins.map(editor => ({ ...editor, label: editor.id === 'windows-cmd' ? t('commandPrompt') : editor.id === 'default-browser' ? t('defaultBrowser') : editor.label, status: editor.available ? 'available' : 'notDetected' })),
         ...draft.customEditors.map(({ id, exe, label }) => {
           const previous = accepted.customEditors.find(editor => editor.id === id);
           const detected = accepted.editors.find(editor => editor.id === id);
@@ -447,6 +447,7 @@ window.__ModuleLoader__.load({
             picker?.status === 'pickFailed' && builtins.some(({ id }) => id === picker.id)
               && h('span', { className: 'eo-help' }, t('pickFailed'))), h('ul', null, availability.map(({ id, label, status, exe }) => {
             const builtin = builtins.some(editor => editor.id === id);
+            const systemBrowser = builtin && id === 'default-browser';
             const override = draft.overrides[id];
             const typed = override?.trim() ?? '';
             const invalidPath = !!typed && !executablePath(typed);
@@ -456,13 +457,13 @@ window.__ModuleLoader__.load({
             return h('li', { key: id, className: 'eo-editor-status' },
               h('div', { className: 'eo-editor-name' }, label, ' · ', h('span', { className: 'eo-help' }, t(detection))),
               builtin && h('input', {
-                className: 'eo-builtin-path', type: 'text', value: override ?? exe ?? '', title: override ?? exe,
+                className: 'eo-builtin-path', type: 'text', readOnly: systemBrowser, value: override ?? exe ?? '', title: override ?? exe,
                 spellCheck: false, placeholder: t('exe'), 'aria-label': `${label} — ${t('exe')}`,
                 'aria-invalid': invalidPath || undefined, 'aria-describedby': invalidPath ? errorId : undefined,
                 onChange: event => setPath(event.target.value),
                 onBlur: () => { if (override !== undefined && !typed) store.updateOverride(id, undefined); },
               }),
-              builtin && h('div', { className: 'eo-editor-actions' },
+              builtin && !systemBrowser && h('div', { className: 'eo-editor-actions' },
                 button('browse', () => store.browse(id, value => store.updateOverride(id, value)),
                   picker?.status === 'picking', { 'aria-label': `${t('browse')} — ${label}` }),
                 button('resetPath', () => setPath(undefined), override === undefined && !accepted.overrides[id],
