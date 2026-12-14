@@ -10,12 +10,12 @@ const ownerConnection = { admit: () => ({ peer: { principal: { kind: 'owner' } }
 
 const sessionId = 'session-f4e31d59-1ec5-46ff-9922-e55dad5bbd5e';
 
-async function post(handler, body, method = 'POST') {
+async function post(handler, body, method = 'POST', peer) {
   const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body ?? null))]), {
     method, headers: { 'content-type': 'application/json' },
   });
   const res = { setHeader() {}, end(body) { this.body = JSON.parse(body); } };
-  await handler(req, res);
+  await handler(req, res, peer);
   return [res.statusCode, res.body];
 }
 
@@ -45,6 +45,18 @@ test('launches inside the originating workspace and refuses sibling paths', asyn
     assert.equal(launches.length, 2);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('DSH 0.3 routes use the authorized transport peer without repeating admission', async () => {
+  const ctx = { connection: { admit() { throw Error('raw request must not be admitted twice'); } } };
+  const owner = { principal: { kind: 'owner' } };
+  const viewer = { principal: { kind: 'viewer' } };
+  const settings = { rules: [{ extensions: '.cs', editor: 'trae-cn' }], customEditors: [], overrides: {} };
+  const get = makeSettingsHandler(ctx, () => settings, () => assert.fail('unexpected save'), async () => []);
+  assert.deepEqual(await post(get, null, 'GET', owner), [200, { ...settings, editors: [] }]);
+  for (const handler of [get, makePickerHandler(ctx, () => null), makeOpenHandler(ctx)]) {
+    assert.deepEqual(await post(handler, {}, 'POST', viewer), [403, { code: 'unauthorized' }]);
   }
 });
 

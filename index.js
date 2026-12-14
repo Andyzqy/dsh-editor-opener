@@ -30,7 +30,15 @@ function reply(res, status, body) {
   res.end(JSON.stringify(typeof body === 'string' ? { code: body } : body));
 }
 
-function requireOwner(ctx, req, res) {
+function requireOwner(ctx, req, res, peer) {
+  // DSH 0.3 authorizes the transport before dispatch. Do not re-authenticate
+  // a raw IncomingMessage (not a ConnectionTrustRequest) or replace a peer.
+  if (peer !== undefined) {
+    if (peer?.principal?.kind === 'owner') return true;
+    reply(res, 403, 'unauthorized');
+    return false;
+  }
+  // DSH 0.2.x invokes the handler without a peer.
   const admission = ctx.connection.admit(req);
   if ('rejection' in admission || admission.peer.principal.kind !== 'owner') {
     reply(res, admission.rejection ?? 403, 'unauthorized');
@@ -57,8 +65,8 @@ async function readJson(req, limit) {
 export function makeOpenHandler(ctx, {
   readSettings = () => defaults, discover = discoverEditors, launch = launchEditor,
 } = {}) {
-  return async (req, res) => {
-    if (!requireOwner(ctx, req, res)) return;
+  return async (req, res, peer) => {
+    if (!requireOwner(ctx, req, res, peer)) return;
     if (req.method !== 'POST') {
       res.setHeader('allow', 'POST');
       return reply(res, 405, 'method');
@@ -106,8 +114,8 @@ export function makeOpenHandler(ctx, {
 }
 
 export function makeSettingsHandler(ctx, readSettings, saveSettings, discover = discoverEditors) {
-  return async (req, res) => {
-    if (!requireOwner(ctx, req, res)) return;
+  return async (req, res, peer) => {
+    if (!requireOwner(ctx, req, res, peer)) return;
     if (req.method !== 'GET' && req.method !== 'PUT') {
       res.setHeader('allow', 'GET, PUT');
       return reply(res, 405, 'method');
@@ -136,8 +144,8 @@ export function makeSettingsHandler(ctx, readSettings, saveSettings, discover = 
 
 export function makePickerHandler(ctx, pick) {
   let picking = false;
-  return async (req, res) => {
-    if (!requireOwner(ctx, req, res)) return;
+  return async (req, res, peer) => {
+    if (!requireOwner(ctx, req, res, peer)) return;
     if (req.method !== 'POST') {
       res.setHeader('allow', 'POST');
       return reply(res, 405, 'method');
@@ -173,7 +181,7 @@ export function apply(ctx, config) {
     await ctx.configEditor.edit(entry, current => ({ ...current, editorSettings: value }));
     settings = value;
   };
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: openRoute, handler: makeOpenHandler(ctx, { readSettings }) }));
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: settingsRoute, handler: makeSettingsHandler(ctx, readSettings, saveSettings) }));
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: pickerRoute, handler: makePickerHandler(ctx, pickExecutable) }));
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', auth: 'required', path: openRoute, handler: makeOpenHandler(ctx, { readSettings }) }));
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', auth: 'required', path: settingsRoute, handler: makeSettingsHandler(ctx, readSettings, saveSettings) }));
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', auth: 'required', path: pickerRoute, handler: makePickerHandler(ctx, pickExecutable) }));
 }
