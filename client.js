@@ -107,13 +107,43 @@ window.__ModuleLoader__.load({
       if (Number.isSafeInteger(line) && line > 0 && line <= 2147483647) return { sessionId, path, line };
     }
 
+    // The same review address and index 0 are used by the group header and
+    // the first file. Only an actual row (or the single-file header) is a file.
+    function changedReference(element, sessionId, address, index) {
+      const match = /^dsh-resource:\/\/changes-review\/session\/([^/]+)\/(\d+)\/([1-9]\d*)$/.exec(address);
+      if (!match || match[1] !== encodeURIComponent(sessionId) || !Number.isSafeInteger(index) || index < 0) return;
+      const button = element.closest('button[aria-describedby]');
+      const card = button?.closest('[data-changed-files]');
+      if (!card || !Number.isSafeInteger(Number(match[2])) || !Number.isSafeInteger(Number(match[3]))) return;
+      const single = card.hasAttribute('data-single');
+      if (single ? index !== 0 : !button.closest('li')) return;
+      return { sessionId, seq: match[2], turn: Number(match[3]), index, single };
+    }
+
+    async function resolveChangedFile({ sessionId, seq, turn, index, single }) {
+      const response = await fetch(`api/changes.summary?sessionId=${encodeURIComponent(sessionId)}&seq=${seq}`);
+      if (!response.ok) return;
+      const summary = await response.json();
+      if (summary?.turn !== turn || !Number.isSafeInteger(summary.total) || summary.total <= index
+        || (summary.total === 1) !== single || !Array.isArray(summary.files)) return;
+      const file = summary.files[index]?.path;
+      if (typeof file !== 'string' || !file) return;
+      // Never use the shortened display label. Relative paths use the turn's
+      // original directory, not the current directory or the active session.
+      const absolute = /^(?:[a-z]:[\\/]|[\\/]{2})/i;
+      if (absolute.test(file)) return reference(sessionId, file);
+      if (typeof summary.cwd !== 'string' || !absolute.test(summary.cwd) || /^[\\/]|^[a-z]:/i.test(file)) return;
+      return reference(sessionId, `${summary.cwd.replace(/[\\/]+$/, '')}/${file}`);
+    }
+
     function clickedReference(event, address, options) {
       if (event?.type !== 'click' || !event.isTrusted || event.button !== 0 || event.detail < 1
         || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       const element = event.target;
       if (!element?.closest?.('[data-chat-flow]')) return;
       const session = element.closest('[data-conversation-session]')?.getAttribute('data-conversation-session');
-      if (!session || typeof address !== 'string' || !address.startsWith(sessionFilePrefix)) return;
+      if (!session || typeof address !== 'string') return;
+      if (!address.startsWith(sessionFilePrefix)) return changedReference(element, session, address, options?.params?.index);
       const parts = address.slice(sessionFilePrefix.length).split(/[?#]/, 1)[0].split('/');
       try {
         const sessionId = decodeURIComponent(parts.shift());
@@ -562,8 +592,11 @@ window.__ModuleLoader__.load({
             const fallback = () => sidebar.openResourceIn(target.sessionId, address, options);
             void (async () => {
               try {
-                const snapshot = await load();
-                if (active && externalEditorMatches(snapshot.rules, target.path) && (await launch(target)).ok) return;
+                const file = target.seq === undefined ? target : await resolveChangedFile(target);
+                if (file && active) {
+                  const snapshot = await load();
+                  if (active && externalEditorMatches(snapshot.rules, file.path) && (await launch(file)).ok) return;
+                }
               } catch {
                 // The original session's preview is the fallback for any failed request.
               }

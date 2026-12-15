@@ -10,7 +10,7 @@ const rules = [{ extensions: '.cs, Dockerfile; *.tar.gz', editor: 'trae-cn' }];
 const editor = { id: 'custom-editor', label: 'Custom', exe: 'C:\\Tools\\Editor.exe', args: ['{file}'] };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function activate({ open = async () => ({ ok: true }), getRules = async () => rules,
+function activate({ open = async () => ({ ok: true }), getRules = async () => rules, summary,
   customEditors = [], put = async (value, snapshot) => ({ ok: true, json: async () => snapshot(value) }),
   pick = async () => ({ ok: true, json: async () => ({ path: null }) }),
 } = {}) {
@@ -34,6 +34,7 @@ function activate({ open = async () => ({ ok: true }), getRules = async () => ru
   };
   const fetch = async (url, request) => {
     requests.push({ url, ...request });
+    if (url.startsWith('api/changes.summary?')) return { ok: !!summary, json: async () => summary };
     if (url === 'editor-opener/settings') {
       if (request.method === 'PUT') return put(JSON.parse(request.body), snapshot);
       const value = { rules: await getRules(), customEditors };
@@ -279,6 +280,63 @@ function click(overrides = {}) {
 
 const address = 'dsh-resource://file/session/viewed/Assets/My%20File.cs';
 const options = { params: { line: 42 } };
+
+const review = 'dsh-resource://changes-review/session/viewed/93/4';
+const changes = { turn: 4, cwd: 'D:/Game/Tools', total: 2,
+  files: [{ path: 'Assets/One.cs' }, { path: 'Assets/My File.cs', display: 'My File.cs' }] };
+
+function cardClick(kind) {
+  const card = { hasAttribute: key => key === 'data-single' && kind === 'single' };
+  const button = { closest: key => key === '[data-changed-files]' ? card : key === 'li' && kind === 'row' ? {} : null };
+  const target = { closest: key => {
+    if (key === 'button[aria-describedby]') return kind === 'header' ? null : button;
+    return click().target.closest(key);
+  } };
+  return click({ target });
+}
+
+test('changed file rows use the clicked index and original turn directory, not the display name', async () => {
+  for (const index of [0, 1]) {
+    const plugin = activate({ summary: changes });
+    plugin.window.event = cardClick('row');
+    plugin.sidebarRight.openResource(review, { params: { index } });
+    await settle();
+    assert.equal(plugin.requests[0].url, 'api/changes.summary?sessionId=viewed&seq=93');
+    assert.deepEqual(plugin.launches(), [{ sessionId: 'viewed', path: `${changes.cwd}/${changes.files[index].path}` }]);
+    assert.deepEqual(plugin.previews, []);
+  }
+});
+
+test('group header and other sessions retain native review, even at index zero', () => {
+  const plugin = activate({ summary: changes });
+  plugin.window.event = cardClick('header');
+  plugin.sidebarRight.openResource(review, { params: { index: 0 } });
+  plugin.window.event = cardClick('row');
+  plugin.sidebarRight.openResource(review.replace('viewed', 'other'), { params: { index: 0 } });
+  assert.equal(plugin.requests.length, 0);
+  assert.equal(plugin.previews.length, 2);
+});
+
+test('single-file card uses the absolute file path', async () => {
+  const plugin = activate({ summary: { ...changes, total: 1, files: [{ path: 'D:/Game/Test.cs' }] } });
+  plugin.window.event = cardClick('single');
+  plugin.sidebarRight.openResource(review, { params: { index: 0 } });
+  await settle();
+  assert.deepEqual(plugin.launches(), [{ sessionId: 'viewed', path: 'D:/Game/Test.cs' }]);
+});
+
+test('missing or stale summaries, unmatched rules and launch failure preserve review index', async () => {
+  for (const config of [{}, { summary: { ...changes, turn: 5 } }, { summary: changes, getRules: async () => [] },
+    { summary: changes, open: async () => ({ ok: false }) }]) {
+    const plugin = activate(config);
+    plugin.window.event = cardClick('row');
+    const params = { params: { index: 1 } };
+    plugin.sidebarRight.openResource(review, params);
+    await settle();
+    assert.deepEqual(plugin.previews, [['viewed', review, params]]);
+    assert.equal(plugin.launches().length, config.open ? 1 : 0);
+  }
+});
 
 test('ordinary chat click routes a .bat link without a line number', async () => {
   const plugin = activate({ getRules: async () => [{ extensions: '.bat', editor: 'windows-cmd' }] });
